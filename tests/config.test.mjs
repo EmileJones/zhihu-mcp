@@ -12,6 +12,7 @@ test("a partial configuration uses defaults and accepts environment overrides", 
   await writeFile(path, JSON.stringify({ browser: { profileDir: "profile" }, pageCache: { idleTtlMs: 60_000 } }));
   const env = { ZHIHU_CONFIG: path };
   assert.deepEqual(readConfig(env), {
+    server: { transport: "http", host: "127.0.0.1", port: 3000 },
     storageStatePath: join(directory, "profile", "storage-state.json"),
     headed: false,
     pageIdleTtlMs: 60_000,
@@ -19,6 +20,9 @@ test("a partial configuration uses defaults and accepts environment overrides", 
     responseTimeoutMs: 8_000,
   });
   assert.equal(readConfig({ ...env, ZHIHU_PAGE_IDLE_TTL_MS: "120000" }).pageIdleTtlMs, 120_000);
+  await writeFile(path, JSON.stringify({ server: { transport: "stdio", host: "0.0.0.0", port: 3001 } }));
+  assert.deepEqual(readConfig({ ...env, ZHIHU_HTTP_PORT: "3002" }).server,
+    { transport: "stdio", host: "0.0.0.0", port: 3002 });
 });
 
 test("invalid and missing explicitly selected configuration files fail with context", async t => {
@@ -33,4 +37,6 @@ test("invalid and missing explicitly selected configuration files fail with cont
   assert.throws(() => readConfig(env), /pageCache\.idleTtlMs/);
   await writeFile(path, JSON.stringify({ pageCache: { maxPage: 5 } }));
   assert.throws(() => readConfig(env), /maxPage/);
+  await writeFile(path, JSON.stringify({ server: { transport: "ssh" } }));
+  assert.throws(() => readConfig(env), /server\.transport/);
 });

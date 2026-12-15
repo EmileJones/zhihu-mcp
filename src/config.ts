@@ -8,7 +8,13 @@ const defaultConfigPath = fileURLToPath(new URL("../config.json", import.meta.ur
 
 const maxPagesSchema = z.number().int().positive();
 const idleTtlSchema = z.number().int().positive().max(2_147_483_647);
+const portSchema = z.number().int().min(1).max(65535);
 const fileConfigSchema = z.strictObject({
+  server: z.strictObject({
+    transport: z.enum(["http", "stdio"]).optional(),
+    host: z.string().trim().min(1).optional(),
+    port: portSchema.optional(),
+  }).optional(),
   browser: z.strictObject({
     headed: z.boolean().optional(),
     profileDir: z.string().trim().min(1).optional(),
@@ -61,7 +67,16 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env) {
   const configuredProfile = file.browser?.profileDir;
   const profileDir = env.ZHIHU_PROFILE ? resolve(env.ZHIHU_PROFILE)
     : configuredProfile ? resolve(dirname(path), configuredProfile) : defaultProfileDir;
+  const port = Number(env.ZHIHU_HTTP_PORT ?? file.server?.port ?? 3000);
+  if (!portSchema.safeParse(port).success) {
+    throw new Error("ZHIHU_HTTP_PORT must be an integer between 1 and 65535");
+  }
   return {
+    server: {
+      transport: file.server?.transport ?? "http",
+      host: env.ZHIHU_HTTP_HOST ?? file.server?.host ?? "127.0.0.1",
+      port,
+    },
     storageStatePath: join(profileDir, "storage-state.json"),
     headed: env.ZHIHU_HEADED === undefined ? file.browser?.headed ?? false : env.ZHIHU_HEADED === "1",
     pageIdleTtlMs,

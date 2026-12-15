@@ -173,7 +173,10 @@ test("stdio starts the service with its own Chromium", {
   const client = new Client({ name: "stdio-test", version: "1" });
   try {
     const configPath = join(profile, "config.json");
-    await writeFile(configPath, JSON.stringify({ browser: { profileDir: ".", headed: false } }));
+    await writeFile(configPath, JSON.stringify({
+      server: { transport: "stdio" },
+      browser: { profileDir: ".", headed: false },
+    }));
     const transport = new StdioClientTransport({
       command: process.execPath,
       args: ["dist/index.js"],

@@ -1,4 +1,7 @@
 {
+  "server": {
+    "transport": "http"
+  },
   "browser": {
     "headed": false,
     "profileDir": ".zhihu-profile"
