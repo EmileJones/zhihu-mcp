@@ -1,0 +1,292 @@
+import assert from "node:assert/strict";
+import { once } from "node:events";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { test } from "node:test";
+import { BrowserSession } from "../dist/browser/session.js";
+import { readConfig } from "../dist/config.js";
+import { createMcpServer } from "../dist/mcp/server.js";
+import { BrowserZhihuClient } from "../dist/zhihu/browser-client.js";
+import { ZhihuMcpClient } from "../dist/zhihu/mcp-client.js";
+
+const origin = "https://www.zhihu.com";
+const questionId = "2099463451399796522";
+const answerId = "2108470689497879025";
+const rootCommentId = "11623453195";
+const answerPath = `/question/${questionId}/answer/${answerId}`;
+const commentsPath = `/api/v4/comment_v5/answers/${answerId}/root_comment`;
+const answer = { id: answerId, question: { id: questionId },
+  content: '<p>Answer body</p><p><img src="https://example.test/chart.png" alt="Chart"> <img src="https://example.test/photo.png"></p>',
+  contentNeedTruncated: false };
+const firstComment = { id: rootCommentId, content: "Root", child_comment_count: 2,
+  child_comments: [{ id: "11", content: "First", reply_root_comment_id: rootCommentId }] };
+
+test("a fresh context restores a login snapshot and queues page operations", {
+  skip: process.env.ZHIHU_TEST_BROWSER !== "1",
+  timeout: 20_000,
+}, async () => {
+  const profile = await mkdtemp(join(tmpdir(), "zhihu-login-test-"));
+  const statePath = join(profile, "storage-state.json");
+  const server = createServer((request, response) => {
+    if (request.url === "/signin") {
+      response.setHeader("Set-Cookie", "fixture_login=active; Path=/; HttpOnly; Max-Age=600");
+    }
+    response.end(request.headers.cookie ?? "");
+  });
+  await once(server.listen(0, "127.0.0.1"), "listening");
+  const url = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const login = await BrowserSession.launch(statePath, false);
+    try {
+      const loginPageId = await login.createPage();
+      await login.withPage(loginPageId, async page => {
+        await page.goto(`${url}/signin`);
+        await page.evaluate(() => localStorage.setItem("fixture", "active"));
+      });
+      await login.saveStorageState(statePath);
+    } finally {
+      await login.close();
+    }
+    const service = await BrowserSession.launch(statePath, false);
+    try {
+      const pageId = await service.createPage();
+      assert.equal(await service.withPage(pageId, async page => (await page.goto(url)).text()), "fixture_login=active");
+      assert.equal(await service.withPage(pageId, page => page.evaluate(() => localStorage.getItem("fixture"))), "active");
+      const events = [];
+      let entered;
+      const started = new Promise(resolve => { entered = resolve; });
+      let release;
+      const gate = new Promise(resolve => { release = resolve; });
+      const first = service.withPage(pageId, async () => {
+        events.push("first");
+        entered();
+        await gate;
+        throw new Error("test failure");
+      });
+      await started;
+      const second = service.withPage(pageId, async () => events.push("second"));
+      const closed = service.closePage(pageId);
+      await delay(20);
+      assert.deepEqual(events, ["first"]);
+      release();
+      await assert.rejects(first, /test failure/);
+      await second;
+      await closed;
+      assert.deepEqual(events, ["first", "second"]);
+      await assert.rejects(service.withPage(pageId, async () => assert.fail("closed page was exposed")),
+        { code: "browser_unavailable" });
+    } finally {
+      await service.close();
+    }
+  } finally {
+    server.close();
+    await rm(profile, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
+  }
+});
+
+function document(body, state) {
+  return `<!doctype html><html><meta charset="utf-8"><body>${body}${state
+    ? `<script id="js-initialData" type="application/json">${JSON.stringify({ initialState: state })}</script>`
+    : ""}</body></html>`;
+}
+
+async function serveFixture(route, addresses) {
+  const url = new URL(route.request().url());
+  if (url.pathname === "/") return route.fulfill({
+    contentType: "text/html",
+    body: document('<form action="/search"><input name="q" role="combobox"></form>'),
+  });
+  if (url.pathname === "/search") return route.fulfill({
+    contentType: "text/html",
+    body: document(`<script>
+      const query = new URLSearchParams(location.search).get("q");
+      const search = offset => fetch("/api/v4/search_v3?" + new URLSearchParams({ q: query, offset }));
+      search("0");
+      addEventListener("wheel", () => search("20"), { once: true });
+    </script>`),
+  });
+  if (url.pathname === "/api/v4/search_v3") {
+    const keyword = url.searchParams.get("q");
+    const offset = Number(url.searchParams.get("offset"));
+    addresses.push(`${keyword}:${offset}`);
+    const firstId = keyword === "A" ? 1 : 101;
+    return route.fulfill({ json: {
+      data: Array.from({ length: offset ? 10 : 20 }, (_, index) => {
+        const id = String(firstId + offset + index);
+        const title = `${keyword} ${offset + index + 1}`;
+        const object = !offset && index === 0
+          ? { type: "answer", id: `99${id}`, question: { id, type: "question", name: title } }
+          : { type: "question", id, title };
+        return { type: "search_result", object };
+      }),
+      paging: { is_end: offset > 0 },
+    } });
+  }
+  if (url.pathname === "/question/403") return route.fulfill({ status: 403 });
+  if (url.pathname === `/question/${questionId}`) return route.fulfill({
+    contentType: "text/html",
+    body: document("", {
+      entities: { questions: { [questionId]: {
+        id: questionId, title: "Fixture question", detail: "<p>Fixture detail</p>", answerCount: 2,
+      } },
+        answers: { [answerId]: answer } },
+      question: { answers: { [questionId]: {
+        ids: [{ targetType: "answer", target: answerId }],
+        next: `${origin}/api/v4/questions/${questionId}/feeds?offset=1`, isDrained: false,
+      } } },
+    }),
+  });
+  if (url.pathname === `/api/v4/questions/${questionId}/feeds`) {
+    return route.fulfill({ json: { data: [{ target: { ...answer, id: "12" } }], paging: { is_end: true } } });
+  }
+  if (url.pathname === answerPath) return route.fulfill({
+    contentType: "text/html",
+    body: document(`<div class="AnswerItem" name="${answerId}"><button class="ContentItem-action"
+      onclick="fetch('${commentsPath}?order_by=score'); document.querySelector('aside').hidden = false">2 条评论</button></div>
+      <aside hidden><div data-comment-id="${rootCommentId}">Root
+        <button onclick="fetch('/api/v4/comment_v5/comment/${rootCommentId}/child_comment')">展开其他 1 条回复</button>
+      </div></aside>`, { entities: { answers: { [answerId]: answer } } }),
+  });
+  if (url.pathname === commentsPath) {
+    return route.fulfill({ json: { data: [firstComment], paging: { is_end: true } } });
+  }
+  if (url.pathname === `/api/v4/comment_v5/comment/${rootCommentId}/child_comment`) {
+    return route.fulfill({ json: {
+      data: [...firstComment.child_comments, { id: "12", content: "Second", reply_root_comment_id: rootCommentId,
+        reply_comment_id: "11" }], paging: { is_end: true },
+    } });
+  }
+  return route.fulfill({ status: 404 });
+}
+
+test("stdio starts the service with its own Chromium", {
+  skip: process.env.ZHIHU_TEST_BROWSER !== "1",
+  timeout: 20_000,
+}, async () => {
+  const profile = await mkdtemp(join(tmpdir(), "zhihu-mcp-test-"));
+  const client = new Client({ name: "stdio-test", version: "1" });
+  try {
+    const configPath = join(profile, "config.json");
+    await writeFile(configPath, JSON.stringify({ browser: { profileDir: ".", headed: false } }));
+    const transport = new StdioClientTransport({
+      command: process.execPath,
+      args: ["dist/index.js"],
+      env: { ...process.env, ZHIHU_CONFIG: configPath },
+    });
+    await client.connect(transport);
+    assert.equal((await client.listTools()).tools.length, 6);
+  } finally {
+    await client.close();
+    await rm(profile, { recursive: true, force: true });
+  }
+});
+
+test("MCP tools expire idle searches and read details after a document reload", {
+  skip: process.env.ZHIHU_TEST_BROWSER !== "1",
+  timeout: 50_000,
+}, async () => {
+  const browser = await BrowserSession.launch(undefined, false);
+  const client = new Client({ name: "tools-test", version: "1" });
+  let zhihu;
+  let server;
+  try {
+    const setupPageId = await browser.createPage();
+    const searches = [];
+    const observed = [];
+    let openPages;
+    const reloadOnFirstVisit = new Set([`/question/${questionId}`, answerPath]);
+    await browser.withPage(setupPageId, async page => {
+      const context = page.context();
+      openPages = () => context.pages().map(openedPage => new URL(openedPage.url()).pathname);
+      context.on("page", openedPage => openedPage.on("pageerror", error => observed.push(error.message)));
+      await context.route("**/*", route => {
+        const url = new URL(route.request().url());
+        observed.push(url.pathname);
+        if (url.origin !== origin) return route.abort();
+        if (reloadOnFirstVisit.delete(url.pathname)) {
+          return route.fulfill({
+            status: 403,
+            contentType: "text/html",
+            body: document("<script>setTimeout(() => location.reload(), 50)</script>"),
+          });
+        }
+        return serveFixture(route, searches);
+      });
+    });
+    await browser.closePage(setupPageId);
+    zhihu = new BrowserZhihuClient(browser, readConfig({ ZHIHU_PAGE_IDLE_TTL_MS: "1800" }));
+    server = createMcpServer([new ZhihuMcpClient(zhihu)]);
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    await server.connect(serverTransport);
+    await client.connect(clientTransport);
+    const call = async (name, args) => {
+      const result = await client.callTool({ name, arguments: args });
+      assert.notEqual(result.isError, true, JSON.stringify(result));
+      const text = result.content[0].text;
+      assert.doesNotMatch(text, /"(?:url|contentHtml|cachedCount|stopReason)"\s*:/);
+      assert.deepEqual(JSON.parse(text), JSON.parse(JSON.stringify(result.structuredContent)));
+      return result.structuredContent;
+    };
+    assert.equal((await client.listTools()).tools.length, 6);
+    const firstPageA = await call("zhihu_search_questions", { keyword: "A", limit: 20 });
+    assert.equal(firstPageA.items[0].questionId, "1");
+    assert.equal(firstPageA.items[0].title, "A 1");
+    assert.deepEqual(firstPageA.items[0].matchedAnswerIds, ["991"]);
+    await call("zhihu_search_questions", { keyword: "B", limit: 20 });
+    const pageA = await call("zhihu_search_questions", { keyword: "A", offset: 20, limit: 10 });
+    assert.equal(pageA.items[0].questionId, "21");
+    assert.equal(pageA.items.length, 10);
+    assert.deepEqual(openPages(), ["/search"]);
+    assert.deepEqual(await call("zhihu_search_questions", { keyword: "A", offset: 20, limit: 10 }), pageA);
+    assert.deepEqual(searches, ["A:0", "B:0", "A:20"]);
+    const question = await call("zhihu_get_question", { questionId });
+    assert.equal(question.questionId, questionId);
+    assert.equal(question.detailText, "Fixture detail");
+    assert.equal(Object.hasOwn(question, "detailHtml"), false);
+    assert.equal(observed.filter(path => path === `/question/${questionId}`).length, 2);
+    const answers = await call("zhihu_list_answers", { questionId, limit: 1 });
+    assert.deepEqual(answers.items.map(item => item.answerId), [answerId]);
+    assert.ok(openPages().includes(`/question/${questionId}`));
+    const result = await call("zhihu_get_answer", { questionId, answerId });
+    assert.equal(result.contentText, "Answer body\n\n[图片：Chart] [图片]");
+    assert.equal(observed.filter(path => path === answerPath).length, 2);
+    const comments = await call("zhihu_list_comments", { questionId, answerId });
+    assert.equal(comments.items[0]?.commentId, rootCommentId, JSON.stringify({ comments, observed }));
+    assert.ok(openPages().includes(answerPath));
+    const nextAnswers = await call("zhihu_list_answers", { questionId, offset: 1, limit: 1 });
+    assert.deepEqual(nextAnswers.items.map(item => item.answerId), ["12"]);
+    assert.deepEqual(nextAnswers.page, { offset: 1, limit: 1, hasMore: false });
+    assert.ok(!openPages().includes(`/question/${questionId}`));
+    const cachedAnswers = await call("zhihu_list_answers", { questionId, offset: 1, limit: 1 });
+    assert.deepEqual(cachedAnswers, nextAnswers);
+    assert.ok(!openPages().includes(`/question/${questionId}`));
+    const replies = await call("zhihu_list_comment_replies", { questionId, answerId, rootCommentId });
+    assert.equal(replies.items[1]?.replyToCommentId, "11", JSON.stringify(replies));
+    assert.ok(!openPages().includes(answerPath));
+    assert.deepEqual(await call("zhihu_list_comments", { questionId, answerId }), comments);
+    assert.deepEqual(await call("zhihu_list_comment_replies", { questionId, answerId, rootCommentId }), replies);
+    assert.ok(!openPages().includes(answerPath));
+    await call("zhihu_search_questions", { keyword: "C", limit: 20 });
+    await delay(1100);
+    await call("zhihu_search_questions", { keyword: "B", limit: 1 });
+    await delay(800);
+    const expired = await call("zhihu_search_questions", { keyword: "C", offset: 20, limit: 10 });
+    assert.deepEqual(expired, { items: [], page: { offset: 20, limit: 10, hasMore: null } });
+    assert.deepEqual(openPages(), ["/search"]);
+    const pageB = await call("zhihu_search_questions", { keyword: "B", offset: 20, limit: 10 });
+    assert.equal(pageB.items[0].questionId, "121");
+    const denied = await client.callTool({ name: "zhihu_get_question", arguments: { questionId: "403" } });
+    assert.equal(denied.isError, true);
+    assert.equal(JSON.parse(denied.content[0].text).code, "access_restricted");
+    assert.equal(observed.filter(path => path === "/question/403").length, 1);
+  } finally {
+    await Promise.allSettled([client.close(), server?.close(), zhihu?.close()]);
+    await browser.close();
+  }
+});

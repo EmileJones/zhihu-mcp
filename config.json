@@ -1,0 +1,10 @@
+{
+  "browser": {
+    "headed": false,
+    "profileDir": ".zhihu-profile"
+  },
+  "pageCache": {
+    "maxPages": 20,
+    "idleTtlMs": 300000
+  }
+}

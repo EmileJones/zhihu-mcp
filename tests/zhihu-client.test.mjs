@@ -1,0 +1,57 @@
+import { readFile } from "node:fs/promises";
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { checkStatus } from "../dist/browser/page.js";
+import { Collection, fillPage } from "../dist/zhihu/utils/pagination.js";
+import { htmlToText, parseJson } from "../dist/zhihu/utils/parse.js";
+import { pageStop } from "../dist/zhihu/entity/pagination.js";
+
+test("parsing preserves unsafe integer IDs and text layout", async () => {
+  const raw = await readFile(new URL("./fixtures/precision.json", import.meta.url), "utf8");
+  const question = parseJson(raw).initialState.entities.questions["2099463451399796522"];
+  assert.equal(question.id, "2099463451399796522");
+  assert.equal(htmlToText(question.detail), "First\n\n  code\n  block");
+});
+
+test("cached ranges are sliced after deduplication and never jump to a deep offset", async () => {
+  const collection = new Collection(item => item.id);
+  collection.append(Array.from({ length: 26 }, (_, index) => ({ id: String(index + 1) })));
+  let loads = 0;
+  const load = async () => {
+    loads++;
+    return collection.append(["26", "27", "28", "29", "30"].map(id => ({ id })));
+  };
+  const query = { offset: 20, limit: 10 };
+  const page = await fillPage(collection, query, load, pageStop);
+  assert.deepEqual(page.items.map(item => item.id), Array.from({ length: 10 }, (_, index) => String(index + 21)));
+  assert.equal(loads, 1);
+  assert.deepEqual(await fillPage(collection, query, load, pageStop), page);
+  assert.equal((await fillPage(collection, { offset: 200, limit: 10 }, load, pageStop)).page.stopReason, "offset_not_loaded");
+  assert.equal(loads, 1);
+});
+
+test("one request fills its range across four batches and caches the overfetch", async () => {
+  const answers = Array.from({ length: 30 }, (_, index) => ({ id: String(index + 1) }));
+  const collection = new Collection(item => item.id);
+  collection.append(answers.slice(0, 5));
+  const batches = [answers.slice(5, 10), answers.slice(10, 15), answers.slice(15, 19), answers.slice(19)];
+  const load = async () => collection.append(batches.shift() ?? assert.fail("Unexpected extra batch"));
+  const first = await fillPage(collection, { offset: 0, limit: 20 }, load, pageStop);
+  assert.deepEqual(first.items, answers.slice(0, 20));
+  assert.deepEqual(first.page, { offset: 0, limit: 20, cachedCount: 30, hasMore: true, stopReason: "limit" });
+  const next = await fillPage(collection, { offset: 20, limit: 10 }, load, pageStop);
+  assert.deepEqual(next.items, answers.slice(20));
+});
+
+test("403 returns the cached part and stops further requests in the call", async () => {
+  const collection = new Collection(item => item.id);
+  collection.append([{ id: "1" }, { id: "2" }]);
+  let loads = 0;
+  const result = await fillPage(collection, { offset: 1, limit: 10 }, async () => {
+    loads++;
+    checkStatus(403);
+  }, pageStop);
+  assert.equal(loads, 1);
+  assert.deepEqual(result.items, [{ id: "2" }]);
+  assert.equal(result.page.stopReason, "access_restricted");
+});
