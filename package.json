@@ -8,7 +8,8 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "login": "npm run build && node dist/login.js",
+    "login": "npm run build && node dist/login/index.js --ui",
+    "login:qrcode": "npm run build && node dist/login/index.js --qrcode",
     "test:manual": "npm run build && node dist/manual-test.js",
     "start": "node dist/index.js",
     "check": "tsc -p tsconfig.json --noEmit",
@@ -16,14 +17,19 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",
+    "jsqr": "^1.4.0",
     "parse5": "8.1.1",
     "playwright": "1.66.0",
     "playwright-extra": "^4.3.6",
+    "pngjs": "^7.0.0",
     "puppeteer-extra-plugin-stealth": "^2.11.2",
+    "qrcode": "^1.5.4",
     "zod": "4.6.7"
   },
   "devDependencies": {
     "@types/node": "24.10.0",
+    "@types/pngjs": "^6.0.5",
+    "@types/qrcode": "^1.5.6",
     "typescript": "5.9.3"
   }
 }

@@ -6,6 +6,8 @@
 
 ## 快速开始
 
+以下是在本机运行的步骤。使用容器时，直接按 [Docker](#docker) 一节操作。
+
 ### 1. 安装与构建
 
 在项目目录下使用 Node.js 24 或更高版本运行以下命令。
@@ -18,7 +20,10 @@ npm run build
 
 ### 2. 登录知乎（必选）
 
-在可打开图形窗口的环境运行 `npm run login`。在弹出的浏览器中手动登录，保持窗口打开，回到终端按 Enter 保存。默认快照路径是 `.zhihu-profile/storage-state.json`。快照含 Cookie 等登录凭据，请保存在本机。
+- `npm run login` 打开 Chromium 窗口，在页面中完成登录。
+- `npm run login:qrcode` 在终端显示二维码，用知乎 App 扫码并确认。如果扫码时提示二维码已过期，可按 `Ctrl+C` 后重新运行命令。
+
+检测到登录成功后，脚本会自动保存快照、关闭浏览器并退出。默认快照路径是 `.zhihu-profile/storage-state.json`。快照含 Cookie 等登录凭据，请保存在本机。
 
 保存登录快照后再启动 MCP 服务。登录失效时，重新运行登录命令并重启服务。
 
@@ -53,21 +58,36 @@ npm run build
 
 ## Docker
 
-在项目根目录构建镜像。
+### 1. 构建镜像
 
 ```bash
 docker build -t zhihu-mcp .
 ```
 
-启动容器前，先在宿主机按[登录步骤](#2-登录知乎必选)保存快照。以下命令将快照目录挂载到容器，并将端口 `3000` 发布到宿主机的回环地址。容器内的 `node` 用户需要能读取挂载的目录和快照。
+### 2. 在容器中扫码登录
+
+用同一个镜像启动一次性登录容器。在终端看到二维码后，用知乎 App 扫码并确认。登录成功后，容器将快照写入 `zhihu-mcp-profile` 数据卷并退出。
 
 ```bash
-docker run --rm --init --shm-size=512m -p 127.0.0.1:3000:3000 \
-  --mount "type=bind,source=$PWD/.zhihu-profile,target=/app/.zhihu-profile,readonly" \
+docker run --rm -it --init --shm-size=512m \
+  --mount type=volume,source=zhihu-mcp-profile,target=/var/lib/zhihu-mcp \
+  zhihu-mcp node dist/login/index.js --qrcode
+```
+
+### 3. 启动 MCP 服务
+
+服务容器只读挂载同一个数据卷，并将端口 `3000` 发布到宿主机的回环地址。
+
+```bash
+docker run -d --name zhihu-mcp --init --shm-size=512m \
+  -p 127.0.0.1:3000:3000 \
+  --mount type=volume,source=zhihu-mcp-profile,target=/var/lib/zhihu-mcp,readonly \
   zhihu-mcp
 ```
 
 客户端连接地址仍为 `http://127.0.0.1:3000/mcp`。在 `config.json` 中保留 `server.transport: "http"` 即可通过映射的端口访问。
+
+登录过期时，重新运行第 2 步的扫码命令，再执行 `docker restart zhihu-mcp` 加载新快照。登录快照随数据卷保留，登录和启动服务均在容器内完成。
 
 HTTP 入口适用于服务端客户端调用，带 `Origin` 的浏览器请求会被拒绝。服务本身没有鉴权，远程部署时请通过带鉴权的网关提供访问。
 

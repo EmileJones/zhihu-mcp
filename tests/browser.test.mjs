@@ -8,9 +8,12 @@ import { setTimeout as delay } from "node:timers/promises";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { toBuffer } from "qrcode";
 import { test } from "node:test";
 import { BrowserSession } from "../dist/browser/session.js";
 import { readConfig } from "../dist/config.js";
+import { createQrCodeDisplay } from "../dist/login/qrcode.js";
+import { waitForZhihuLogin } from "../dist/login/session.js";
 import { createMcpServer } from "../dist/mcp/server.js";
 import { BrowserZhihuClient } from "../dist/zhihu/browser-client.js";
 import { ZhihuMcpClient } from "../dist/zhihu/mcp-client.js";
@@ -87,6 +90,80 @@ test("a fresh context restores a login snapshot and queues page operations", {
   } finally {
     server.close();
     await rm(profile, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
+  }
+});
+
+test("login detection waits for a session cookie and a normal Zhihu page", {
+  skip: process.env.ZHIHU_TEST_BROWSER !== "1",
+  timeout: 20_000,
+}, async () => {
+  const session = await BrowserSession.launch(undefined, false);
+  try {
+    const pageId = await session.createPage();
+    await session.withPage(pageId, page => page.route(`${origin}/**`, route => route.fulfill({
+      contentType: "text/html",
+      body: "<title>知乎</title>",
+      headers: new URL(route.request().url()).pathname === "/signin"
+        ? { "set-cookie": "z_c0=fixture; Path=/; HttpOnly; Secure" }
+        : {},
+    })));
+
+    for (const path of ["/", "/signin", "/captcha"]) {
+      await session.withPage(pageId, page => page.goto(`${origin}${path}`));
+      await assert.rejects(waitForZhihuLogin(session, pageId, AbortSignal.timeout(100)), { name: "AbortError" });
+    }
+
+    await session.withPage(pageId, page => page.goto(origin));
+    await waitForZhihuLogin(session, pageId, AbortSignal.timeout(1_000));
+  } finally {
+    await session.close();
+  }
+});
+
+test("terminal login renders each new QR code from the browser once", {
+  skip: process.env.ZHIHU_TEST_BROWSER !== "1",
+  timeout: 20_000,
+}, async () => {
+  const session = await BrowserSession.launch(undefined, false);
+  try {
+    const pageId = await session.createPage();
+    await session.withPage(pageId, async page => {
+      const imageOrigin = "https://assets.zhihu.com";
+      await page.route(`${imageOrigin}/*.png`, async route => {
+        const name = new URL(route.request().url()).pathname;
+        await route.fulfill({ contentType: "image/png", body: await toBuffer(name) });
+      });
+      await page.route(`${origin}/signin`, route => route.fulfill({
+        contentType: "text/html",
+        body: '<canvas class="Qrcode-qrcode"></canvas>',
+      }));
+      await page.goto(`${origin}/signin`);
+      const messages = [];
+      const display = createQrCodeDisplay(message => messages.push(message));
+      await display(page);
+      assert.equal(messages.length, 0);
+
+      for (const value of ["fixture-qr-first", "fixture-qr-second"]) {
+        await page.locator("canvas").evaluate(async (canvas, dataUrl) => {
+          const image = new Image();
+          image.src = dataUrl;
+          await image.decode();
+          canvas.width = image.width;
+          canvas.height = image.height;
+          canvas.getContext("2d").drawImage(image, 0, 0);
+        }, `${imageOrigin}/${value}.png`);
+        await display(page);
+        await display(page);
+      }
+      assert.equal(messages.length, 2);
+      assert.notEqual(messages[0], messages[1]);
+      for (const message of messages) {
+        assert.match(message, /[█▀▄]/);
+        assert.doesNotMatch(message, /fixture-qr/);
+      }
+    });
+  } finally {
+    await session.close();
   }
 });
 
