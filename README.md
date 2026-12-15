@@ -66,15 +66,41 @@ npm run build
 docker build -t zhihu-mcp .
 ```
 
-### 2. 在容器中扫码登录
+### 2. 在容器中登录
 
-用同一个镜像启动一次性登录容器。在终端看到二维码后，用知乎 App 扫码并确认。登录成功后，容器将快照写入 `zhihu-mcp-profile` 数据卷并退出。浏览器打开登录页后，默认等待 60 秒。
+任选一种方式。登录成功后，容器会把快照保存到 `zhihu-mcp-profile` 数据卷并退出。两种方式都从知乎登录页打开后开始计时，默认等待 60 秒，可通过 `config.json` 的 `login.timeoutMs` 调整。
+
+#### 方式 A：终端扫码
+
+用普通镜像启动一次性登录容器。在终端看到二维码后，用知乎 App 扫码并确认。
 
 ```bash
 docker run --rm -it --init --shm-size=512m \
   --mount type=volume,source=zhihu-mcp-profile,target=/var/lib/zhihu-mcp \
   zhihu-mcp node dist/login/index.js --qrcode
 ```
+
+#### 方式 B：通过 noVNC 登录
+
+如果不想扫码，或需要使用账号密码等知乎页面提供的登录方式，可以用 noVNC 远程操作容器里的 Chromium。
+
+Docker 在远程机器上时，先在本机建立 SSH 转发，并保持连接。
+
+```bash
+ssh -N -L 6080:127.0.0.1:6080 user@docker-host
+```
+
+在 Docker 宿主机上构建并启动一次性登录镜像。
+
+```bash
+docker build --target novnc -t zhihu-mcp:novnc .
+docker run --rm --init --shm-size=512m \
+  -p 127.0.0.1:6080:6080 \
+  --mount type=volume,source=zhihu-mcp-profile,target=/var/lib/zhihu-mcp \
+  zhihu-mcp:novnc
+```
+
+看到 `noVNC is ready` 后，在本机浏览器打开 `http://127.0.0.1:6080/vnc.html`，点击 **Connect**，在 Chromium 中完成登录。快照保存后，登录容器退出，noVNC 会断开。登录过程中只有宿主机回环地址发布了 noVNC 端口，请通过上面的 SSH 转发从远程连接。
 
 ### 3. 启动 MCP 服务
 
@@ -89,7 +115,7 @@ docker run -d --name zhihu-mcp --init --shm-size=512m \
 
 客户端连接地址仍为 `http://127.0.0.1:3000/mcp`。在 `config.json` 中保留 `server.transport: "http"` 即可通过映射的端口访问。
 
-登录过期时，重新运行第 2 步的扫码命令，再执行 `docker restart zhihu-mcp` 加载新快照。登录快照随数据卷保留，登录和启动服务均在容器内完成。
+登录过期时，用第 2 步任一方式重新登录，再执行 `docker restart zhihu-mcp` 加载新快照。
 
 HTTP 入口适用于服务端客户端调用，带 `Origin` 的浏览器请求会被拒绝。服务本身没有鉴权，远程部署时请通过带鉴权的网关提供访问。
 
