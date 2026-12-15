@@ -7,7 +7,7 @@ const defaultProfileDir = fileURLToPath(new URL("../.zhihu-profile", import.meta
 const defaultConfigPath = fileURLToPath(new URL("../config.json", import.meta.url));
 
 const maxPagesSchema = z.number().int().positive();
-const idleTtlSchema = z.number().int().positive().max(2_147_483_647);
+const timerDurationSchema = z.number().int().positive().max(2_147_483_647);
 const portSchema = z.number().int().min(1).max(65535);
 const fileConfigSchema = z.strictObject({
   server: z.strictObject({
@@ -19,9 +19,12 @@ const fileConfigSchema = z.strictObject({
     headed: z.boolean().optional(),
     profileDir: z.string().trim().min(1).optional(),
   }).optional(),
+  login: z.strictObject({
+    timeoutMs: timerDurationSchema.optional(),
+  }).optional(),
   pageCache: z.strictObject({
     maxPages: maxPagesSchema.optional(),
-    idleTtlMs: idleTtlSchema.optional(),
+    idleTtlMs: timerDurationSchema.optional(),
   }).optional(),
 });
 
@@ -57,7 +60,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env) {
   const path = env.ZHIHU_CONFIG ? resolve(env.ZHIHU_CONFIG) : defaultConfigPath;
   const file = readConfigFile(path, !env.ZHIHU_CONFIG);
   const pageIdleTtlMs = Number(env.ZHIHU_PAGE_IDLE_TTL_MS ?? file.pageCache?.idleTtlMs ?? 300_000);
-  if (!idleTtlSchema.safeParse(pageIdleTtlMs).success) {
+  if (!timerDurationSchema.safeParse(pageIdleTtlMs).success) {
     throw new Error("ZHIHU_PAGE_IDLE_TTL_MS must be a positive timer duration");
   }
   const maxPages = Number(env.ZHIHU_MAX_PAGES ?? file.pageCache?.maxPages ?? 20);
@@ -72,6 +75,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env) {
     throw new Error("ZHIHU_HTTP_PORT must be an integer between 1 and 65535");
   }
   return {
+    loginTimeoutMs: file.login?.timeoutMs ?? 60_000,
     server: {
       transport: file.server?.transport ?? "http",
       host: env.ZHIHU_HTTP_HOST ?? file.server?.host ?? "127.0.0.1",

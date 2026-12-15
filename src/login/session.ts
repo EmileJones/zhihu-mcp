@@ -8,12 +8,16 @@ import { createQrCodeDisplay } from "./qrcode.js";
 export type LoginMode = "ui" | "qrcode";
 
 export async function runLogin(mode: LoginMode): Promise<void> {
-  const { storageStatePath } = readConfig();
+  const { storageStatePath, loginTimeoutMs } = readConfig();
   const cancelled = new AbortController();
   const cancel = () => cancelled.abort();
+  const timeoutError = new Error(
+    `登录超时：${loginTimeoutMs / 1_000} 秒内未完成知乎登录，未保存新的登录状态。请重新运行登录命令。`,
+  );
+  let session: BrowserSession | undefined;
+  let timeout: ReturnType<typeof setTimeout> | undefined;
   process.once("SIGINT", cancel);
   process.once("SIGTERM", cancel);
-  let session: BrowserSession | undefined;
   try {
     session = await BrowserSession.launch(undefined, mode === "ui");
     cancelled.signal.throwIfAborted();
@@ -32,16 +36,24 @@ export async function runLogin(mode: LoginMode): Promise<void> {
       console.error("知乎登录页未加载完成。");
     }
 
+    cancelled.signal.throwIfAborted();
+    timeout = setTimeout(() => {
+      cancelled.abort(timeoutError);
+      void session?.close().catch(() => undefined);
+    }, loginTimeoutMs);
     const onPending = mode === "qrcode" ? createQrCodeDisplay(console.log) : undefined;
     await waitForZhihuLogin(session, pageId, cancelled.signal, onPending);
     cancelled.signal.throwIfAborted();
+    clearTimeout(timeout);
     await session.saveStorageState(storageStatePath);
     console.log(`登录状态已保存到 ${storageStatePath}`);
   } catch (error) {
+    if (cancelled.signal.reason === timeoutError) throw timeoutError;
     if (!cancelled.signal.aborted) throw error;
     console.error("登录已取消，未保存新的登录状态。");
     process.exitCode = 1;
   } finally {
+    clearTimeout(timeout);
     process.off("SIGINT", cancel);
     process.off("SIGTERM", cancel);
     await session?.close();

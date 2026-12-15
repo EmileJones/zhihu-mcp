@@ -25,6 +25,8 @@ npm run build
 
 检测到登录成功后，脚本会自动保存快照、关闭浏览器并退出。默认快照路径是 `.zhihu-profile/storage-state.json`。快照含 Cookie 等登录凭据，请保存在本机。
 
+两种模式都在浏览器打开登录页、开始检测登录状态时计时。默认 60 秒，可以通过 `login.timeoutMs` 调整。超时会提示并退出，原有快照会保留。
+
 保存登录快照后再启动 MCP 服务。登录失效时，重新运行登录命令并重启服务。
 
 ### 3. 接入 MCP 客户端
@@ -66,7 +68,7 @@ docker build -t zhihu-mcp .
 
 ### 2. 在容器中扫码登录
 
-用同一个镜像启动一次性登录容器。在终端看到二维码后，用知乎 App 扫码并确认。登录成功后，容器将快照写入 `zhihu-mcp-profile` 数据卷并退出。
+用同一个镜像启动一次性登录容器。在终端看到二维码后，用知乎 App 扫码并确认。登录成功后，容器将快照写入 `zhihu-mcp-profile` 数据卷并退出。浏览器打开登录页后，默认等待 60 秒。
 
 ```bash
 docker run --rm -it --init --shm-size=512m \
@@ -135,6 +137,7 @@ HTTP 入口适用于服务端客户端调用，带 `Origin` 的浏览器请求�
 | `server.port` | `3000` | HTTP 监听端口，取值为 `1` 到 `65535` | `ZHIHU_HTTP_PORT` |
 | `browser.headed` | `false` | 设为 `true` 时显示服务使用的 Chromium 窗口 | `ZHIHU_HEADED`，`1` 有头，`0` 无头 |
 | `browser.profileDir` | `.zhihu-profile` | 服务、登录脚本和手动测试共用的快照目录 | `ZHIHU_PROFILE` |
+| `login.timeoutMs` | `60000` | 浏览器和扫码登录的总超时，单位为毫秒，取值为 `1` 到 `2147483647` | |
 | `pageCache.maxPages` | `20` | 同时打开的页面上限，须为正整数 | `ZHIHU_MAX_PAGES` |
 | `pageCache.idleTtlMs` | `300000` | 空闲页面保留时长，单位为毫秒，最大为 `2147483647` | `ZHIHU_PAGE_IDLE_TTL_MS` |
 

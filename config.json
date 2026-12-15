@@ -6,6 +6,9 @@
     "headed": false,
     "profileDir": ".zhihu-profile"
   },
+  "login": {
+    "timeoutMs": 60000
+  },
   "pageCache": {
     "maxPages": 20,
     "idleTtlMs": 300000
