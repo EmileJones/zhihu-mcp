@@ -34,7 +34,7 @@ const answer = { id: answerId, question: { id: questionId },
 const firstComment = { id: rootCommentId, content: `Root <img src="${chartUrl}">`, child_comment_count: 2,
   child_comments: [{ id: "11", content: `First <img src="${chartUrl}">`, reply_root_comment_id: rootCommentId }] };
 
-test("a fresh context restores a login snapshot and queues page operations", {
+test("a fresh context restores login and queues operations independently for each page", {
   skip: process.env.ZHIHU_TEST_BROWSER !== "1",
   timeout: 20_000,
 }, async () => {
@@ -79,15 +79,39 @@ test("a fresh context restores a login snapshot and queues page operations", {
       await started;
       const second = service.withPage(pageId, async () => events.push("second"));
       const closed = service.closePage(pageId);
-      await delay(20);
-      assert.deepEqual(events, ["first"]);
-      release();
-      await assert.rejects(first, /test failure/);
+      const firstFailed = assert.rejects(first, /test failure/);
+      try {
+        const otherPage = (async () => {
+          const otherId = await service.createPage();
+          await service.withPage(otherId, page => page.goto(url));
+          await service.closePage(otherId);
+          events.push("other page");
+        })();
+        await Promise.race([otherPage, delay(3_000).then(() => assert.fail("another page was blocked"))]);
+        assert.deepEqual(events, ["first", "other page"]);
+      } finally {
+        release();
+      }
+      await firstFailed;
       await second;
       await closed;
-      assert.deepEqual(events, ["first", "second"]);
+      assert.deepEqual(events, ["first", "other page", "second"]);
       await assert.rejects(service.withPage(pageId, async () => assert.fail("closed page was exposed")),
         { code: "browser_unavailable" });
+
+      const remainingPageId = await service.createPage();
+      const active = Promise.withResolvers();
+      const waitingForPage = service.withPage(remainingPageId, async page => {
+        active.resolve();
+        await page.locator("#never-present").waitFor();
+      });
+      await active.promise;
+      const queued = service.withPage(remainingPageId, async () => assert.fail("ran during shutdown"));
+      const stopped = service.close();
+      await assert.rejects(waitingForPage);
+      await assert.rejects(queued, { code: "browser_unavailable" });
+      await assert.rejects(service.createPage(), { code: "browser_unavailable" });
+      await stopped;
     } finally {
       await service.close();
     }

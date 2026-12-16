@@ -14,9 +14,13 @@ export interface PageState {
   readonly revision: number;
 }
 
+type OperationQueue = { tail: Promise<unknown> };
+type ManagedPage = { page: Page; state: PageState; queue: OperationQueue };
+
 export class BrowserSession implements PageSession {
-  private readonly pages = new Map<string, { page: Page; state: PageState }>();
-  private queue: Promise<unknown> = Promise.resolve();
+  private readonly pages = new Map<string, ManagedPage>();
+  private readonly sessionQueue: OperationQueue = { tail: Promise.resolve() };
+  private readonly pending = new Set<Promise<unknown>>();
   private closing?: Promise<void>;
 
   private constructor(
@@ -48,24 +52,30 @@ export class BrowserSession implements PageSession {
   }
 
   saveStorageState(path: string): Promise<void> {
-    return this.enqueue(async () => {
+    return this.enqueue(this.sessionQueue, async () => {
       const state = await this.context.storageState({ indexedDB: true });
       await writeStorageState(path, state);
     });
   }
 
   withPage<T>(id: string, task: (page: Page, state: PageState) => Promise<T>): Promise<T> {
-    return this.enqueue(() => {
-      const entry = this.pages.get(id);
-      if (!entry || entry.page.isClosed()) {
+    const entry = this.pages.get(id);
+    if (!entry) {
+      return Promise.reject(new ZhihuError("browser_unavailable", "The work page was closed or is unavailable"));
+    }
+    return this.enqueue(entry.queue, () => {
+      if (entry.page.isClosed()) {
         throw new ZhihuError("browser_unavailable", "The work page was closed or is unavailable");
       }
       return task(entry.page, entry.state);
     });
   }
 
-  private enqueue<T>(task: () => Promise<T>): Promise<T> {
-    const result = this.queue.then(async () => {
+  private enqueue<T>(queue: OperationQueue, task: () => Promise<T>): Promise<T> {
+    if (this.closing) {
+      return Promise.reject(new ZhihuError("browser_unavailable", "Chrome is unavailable"));
+    }
+    const result = queue.tail.then(async () => {
       if (this.closing || !this.browser.isConnected()) {
         throw new ZhihuError("browser_unavailable", "Chrome is unavailable");
       }
@@ -78,12 +88,15 @@ export class BrowserSession implements PageSession {
         throw error;
       }
     });
-    this.queue = result.catch(() => undefined);
+    const settled = result.catch(() => undefined);
+    queue.tail = settled;
+    this.pending.add(settled);
+    void settled.then(() => this.pending.delete(settled));
     return result;
   }
 
   createPage(onClose?: () => void): Promise<string> {
-    return this.enqueue(async () => {
+    return this.enqueue(this.sessionQueue, async () => {
       const page = await this.context.newPage();
       if (this.closing) {
         await page.close();
@@ -94,7 +107,7 @@ export class BrowserSession implements PageSession {
       page.on("framenavigated", frame => {
         if (frame === page.mainFrame()) state.revision++;
       });
-      this.pages.set(id, { page, state });
+      this.pages.set(id, { page, state, queue: { tail: Promise.resolve() } });
       page.once("close", () => {
         this.pages.delete(id);
         onClose?.();
@@ -104,17 +117,17 @@ export class BrowserSession implements PageSession {
   }
 
   closePage(id: string): Promise<void> {
-    if (this.closing || !this.pages.has(id)) return Promise.resolve();
-    return this.enqueue(async () => {
-      const page = this.pages.get(id)?.page;
-      if (page && !page.isClosed()) await page.close();
+    const entry = this.pages.get(id);
+    if (this.closing || !entry) return Promise.resolve();
+    return this.enqueue(entry.queue, async () => {
+      if (!entry.page.isClosed()) await entry.page.close();
     });
   }
 
   close(): Promise<void> {
     this.closing ??= Promise.resolve().then(async () => {
       await Promise.allSettled([...this.pages.values()].map(({ page }) => page.close()));
-      await this.queue;
+      await Promise.all(this.pending);
       if (this.browser.isConnected()) await this.browser.close();
     });
     return this.closing;

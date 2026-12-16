@@ -21,15 +21,18 @@ test("a partial configuration uses defaults and accepts environment overrides", 
       responseTimeoutMs: 8_000,
     },
     login: { timeoutMs: 60_000 },
-    pageCache: { idleTtlMs: 60_000, maxPages: 20 },
+    pageCache: { idleTtlMs: 60_000, maxPages: 8 },
   });
   assert.equal(loadConfig({ ...env, ZHIHU_PAGE_IDLE_TTL_MS: "120000" }).pageCache.idleTtlMs, 120_000);
   await writeFile(path, JSON.stringify({
     server: { transport: "stdio", host: "0.0.0.0", port: 3001 },
     login: { timeoutMs: 90_000 },
+    pageCache: { maxPages: 12 },
   }));
   const config = loadConfig({ ...env, ZHIHU_HTTP_PORT: "3002" });
   assert.equal(config.login.timeoutMs, 90_000);
+  assert.equal(config.pageCache.maxPages, 12);
+  assert.equal(loadConfig({ ...env, ZHIHU_MAX_PAGES: "4" }).pageCache.maxPages, 4);
   assert.deepEqual(config.server,
     { transport: "stdio", host: "0.0.0.0", port: 3002 });
   const overridden = loadConfig({ ...env, ZHIHU_TRANSPORT: "http", ZHIHU_LOGIN_TIMEOUT_MS: "30000" });

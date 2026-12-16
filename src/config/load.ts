@@ -61,7 +61,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
   if (!timerDurationSchema.safeParse(pageIdleTtlMs).success) {
     throw new Error("ZHIHU_PAGE_IDLE_TTL_MS must be a positive timer duration");
   }
-  const maxPages = Number(env.ZHIHU_MAX_PAGES ?? file.pageCache?.maxPages ?? 20);
+  const maxPages = Number(env.ZHIHU_MAX_PAGES ?? file.pageCache?.maxPages ?? 8);
   if (!maxPagesSchema.safeParse(maxPages).success) {
     throw new Error("ZHIHU_MAX_PAGES must be a positive integer");
   }
