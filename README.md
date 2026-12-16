@@ -69,11 +69,16 @@ npm start
 
 ## Docker
 
-### 1. 构建镜像
+### 1. 拉取镜像
+
+在 Docker 宿主机上拉取 MCP 服务镜像。如果打算用 noVNC 登录，再拉取 noVNC 镜像。
 
 ```bash
-docker build -t zhihu-mcp .
+docker pull ghcr.io/emilejones/zhihu-mcp:latest
+docker pull ghcr.io/emilejones/zhihu-mcp:novnc
 ```
+
+`latest` 和 `novnc` 指向正式发布的镜像。需要固定版本时，可以分别使用 `0.1.0` 和 `novnc-0.1.0`。推送 `vMAJOR.MINOR.PATCH` 标签时，GitHub Actions 从对应提交构建两个镜像并发布到 GHCR。
 
 ### 2. 在容器中登录
 
@@ -86,7 +91,7 @@ docker build -t zhihu-mcp .
 ```bash
 docker run --rm -it --init --shm-size=512m \
   --mount type=volume,source=zhihu-mcp-profile,target=/var/lib/zhihu-mcp \
-  zhihu-mcp node dist/login/index.js --qrcode
+  ghcr.io/emilejones/zhihu-mcp:latest node dist/login/index.js --qrcode
 ```
 
 #### 方式 B：通过 noVNC 登录
@@ -99,14 +104,13 @@ Docker 在远程机器上时，先在本机建立 SSH 转发，并保持连接�
 ssh -N -L 6080:127.0.0.1:6080 user@docker-host
 ```
 
-在 Docker 宿主机上构建并启动一次性登录镜像。
+在 Docker 宿主机上启动一次性登录容器。
 
 ```bash
-docker build --target novnc -t zhihu-mcp:novnc .
 docker run --rm --init --shm-size=512m \
   -p 127.0.0.1:6080:6080 \
   --mount type=volume,source=zhihu-mcp-profile,target=/var/lib/zhihu-mcp \
-  zhihu-mcp:novnc
+  ghcr.io/emilejones/zhihu-mcp:novnc
 ```
 
 看到 `noVNC is ready` 后，在本机浏览器打开 `http://127.0.0.1:6080/vnc.html`，点击 **Connect**，在 Chromium 中完成登录。快照保存后，登录容器退出，noVNC 会断开。登录过程中只有宿主机回环地址发布了 noVNC 端口，请通过上面的 SSH 转发从远程连接。
@@ -119,7 +123,7 @@ docker run --rm --init --shm-size=512m \
 docker run -d --name zhihu-mcp --init --shm-size=512m \
   -p 127.0.0.1:3000:3000 \
   --mount type=volume,source=zhihu-mcp-profile,target=/var/lib/zhihu-mcp,readonly \
-  zhihu-mcp
+  ghcr.io/emilejones/zhihu-mcp:latest
 ```
 
 Docker 宿主机上的默认服务地址为 `http://127.0.0.1:3000/mcp`。

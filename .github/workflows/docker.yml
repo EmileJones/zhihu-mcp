@@ -1,0 +1,59 @@
+name: Publish Docker images
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the tagged commit
+        uses: actions/checkout@v4
+
+      - name: Validate release version
+        id: release
+        shell: bash
+        run: |
+          if [[ ! "$GITHUB_REF_NAME" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "::error::Release tags must use vMAJOR.MINOR.PATCH"
+            exit 1
+          fi
+          version="${GITHUB_REF_NAME#v}"
+          node -e '
+            const manifest = require("./package.json");
+            const lockfile = require("./package-lock.json");
+            const version = process.argv[1];
+            if ([manifest.version, lockfile.version, lockfile.packages[""].version].some(value => value !== version)) {
+              console.error("Release tag, package.json and package-lock.json versions must match");
+              process.exit(1);
+            }
+          ' "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "image=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+
+      - name: Build and publish both images
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IMAGE: ${{ steps.release.outputs.image }}
+          VERSION: ${{ steps.release.outputs.version }}
+        shell: bash
+        run: |
+          labels=(
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+            --label "org.opencontainers.image.version=$VERSION"
+            --label "org.opencontainers.image.revision=$GITHUB_SHA"
+          )
+          docker build --target mcp "${labels[@]}" -t "$IMAGE:$VERSION" -t "$IMAGE:latest" .
+          docker build --target novnc "${labels[@]}" -t "$IMAGE:novnc-$VERSION" -t "$IMAGE:novnc" .
+
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker push "$IMAGE:$VERSION"
+          docker push "$IMAGE:novnc-$VERSION"
+          docker push "$IMAGE:latest"
+          docker push "$IMAGE:novnc"
