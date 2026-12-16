@@ -1,3 +1,4 @@
+import { createHash, timingSafeEqual } from "node:crypto";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
@@ -33,8 +34,10 @@ async function startStdio(provider: ZhihuMcpClient, close: () => Promise<void>):
 }
 
 async function startHttp(
-  provider: ZhihuMcpClient, host: string, port: number, close: () => Promise<void>,
+  provider: ZhihuMcpClient, host: string, port: number, apiKey: string | undefined,
+  close: () => Promise<void>,
 ): Promise<void> {
+  const expectedKey = apiKey === undefined ? undefined : createHash("sha256").update(apiKey).digest();
   const http = createServer(async (request, response) => {
     if (request.url?.split("?", 1)[0] !== "/mcp") {
       response.writeHead(404).end();
@@ -47,6 +50,16 @@ async function startHttp(
     if (request.method !== "POST") {
       response.writeHead(405, { Allow: "POST" }).end();
       return;
+    }
+    if (expectedKey) {
+      const authorization = request.headersDistinct.authorization;
+      const suppliedKey = authorization?.length === 1
+        ? /^Bearer +([A-Za-z0-9._~+/-]+=*)$/i.exec(authorization[0])?.[1]
+        : undefined;
+      if (!suppliedKey || !timingSafeEqual(expectedKey, createHash("sha256").update(suppliedKey).digest())) {
+        response.writeHead(401, { "WWW-Authenticate": 'Bearer realm="zhihu-mcp"' }).end();
+        return;
+      }
     }
 
     try {
@@ -97,9 +110,9 @@ async function main(): Promise<void> {
   try {
     zhihu = new BrowserZhihuClient(browser, config);
     const provider = new ZhihuMcpClient(zhihu);
-    const { transport, host, port } = config.server;
+    const { transport, host, port, apiKey } = config.server;
     if (transport === "stdio") await startStdio(provider, close);
-    else await startHttp(provider, host, port, close);
+    else await startHttp(provider, host, port, apiKey, close);
   } catch (error) {
     await close();
     throw error;

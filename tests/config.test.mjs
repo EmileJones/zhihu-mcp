@@ -59,6 +59,27 @@ test("invalid and missing explicitly selected configuration files fail with cont
   }
 });
 
+test("the optional HTTP API key uses the environment before the configuration file", async t => {
+  const directory = await mkdtemp(join(tmpdir(), "zhihu-config-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const path = join(directory, "config.json");
+  const env = { ZHIHU_CONFIG: path };
+  await writeFile(path, "{}");
+  assert.equal(loadConfig(env).server.apiKey, undefined);
+  assert.equal(loadConfig({ ...env, ZHIHU_API_KEY: "env-key" }).server.apiKey, "env-key");
+  await writeFile(path, JSON.stringify({ server: { apiKey: "file-key" } }));
+  assert.equal(loadConfig(env).server.apiKey, "file-key");
+  assert.equal(loadConfig({ ...env, ZHIHU_API_KEY: "env-key" }).server.apiKey, "env-key");
+  const invalidKeys = ["", " ", "private key", "key\n"];
+  for (const invalidKey of invalidKeys) {
+    assert.throws(() => loadConfig({ ...env, ZHIHU_API_KEY: invalidKey }), /ZHIHU_API_KEY/);
+  }
+  for (const invalidKey of invalidKeys) {
+    await writeFile(path, JSON.stringify({ server: { apiKey: invalidKey } }));
+    assert.throws(() => loadConfig(env), /server\.apiKey/);
+  }
+});
+
 test("the process reuses its frozen startup configuration", async t => {
   const directory = await mkdtemp(join(tmpdir(), "zhihu-config-"));
   const previousPath = process.env.ZHIHU_CONFIG;

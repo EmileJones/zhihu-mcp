@@ -56,6 +56,7 @@ npm start
 | `server.transport` | `"http"` | `"http"` 启动 HTTP 服务，`"stdio"` 由客户端启动进程并通过标准输入输出通信 | `ZHIHU_TRANSPORT` |
 | `server.host` | `"127.0.0.1"` | HTTP 监听地址，Docker 镜像内设为 `0.0.0.0` | `ZHIHU_HTTP_HOST` |
 | `server.port` | `3000` | HTTP 监听端口，取值为 `1` 到 `65535` | `ZHIHU_HTTP_PORT` |
+| `server.apiKey` | 未设置，鉴权关闭 | HTTP `/mcp` 的 Bearer 密钥 | `ZHIHU_API_KEY` |
 | `browser.headed` | `false` | 设为 `true` 时显示服务使用的 Chromium 窗口 | `ZHIHU_HEADED`，`1` 有头，`0` 无头 |
 | `browser.profileDir` | `.zhihu-profile` | 服务、登录脚本和手动测试共用的登录快照目录，Docker 镜像内设为 `/var/lib/zhihu-mcp` | `ZHIHU_PROFILE` |
 | `login.timeoutMs` | `60000` | 登录页打开后等待登录的时长，单位为毫秒，取值为 `1` 到 `2147483647` | `ZHIHU_LOGIN_TIMEOUT_MS` |
@@ -63,6 +64,8 @@ npm start
 | `pageCache.idleTtlMs` | `300000` | 待续读页面空闲多久后关闭，单位为毫秒，取值为 `1` 到 `2147483647` | `ZHIHU_PAGE_IDLE_TTL_MS` |
 
 配置优先级为 **环境变量 > JSON 文件 > 内置默认值**。JSON 中的相对快照路径以配置文件所在目录为基准。通过 `ZHIHU_CONFIG` 显式指定的文件需要存在。
+
+远程部署时，请使用 HTTPS 并启用 API Key。将密钥写入本地 `config.json` 的 `server.apiKey`，或在启动时通过 `ZHIHU_API_KEY` 注入。可以用 `openssl rand -hex 32` 生成密钥。启用后，MCP 客户端的每个 HTTP 请求都需携带 `Authorization: Bearer <API_KEY>`，其中 `<API_KEY>` 替换为实际密钥。密钥缺失或不匹配时返回 HTTP `401`。该配置仅作用于 HTTP。
 
 ## Docker
 
@@ -123,13 +126,15 @@ Docker 宿主机上的默认服务地址为 `http://127.0.0.1:3000/mcp`。
 
 登录过期时，用第 2 步任一方式重新登录，再执行 `docker restart zhihu-mcp` 加载新快照。
 
-HTTP 入口适用于服务端客户端调用，带 `Origin` 的浏览器请求会被拒绝。服务本身没有鉴权，远程部署时请通过带鉴权的网关提供访问。
+HTTP 入口适用于服务端客户端调用，带 `Origin` 的浏览器请求会被拒绝。
 
 ### 4. 可选配置
 
 在项目根目录创建 `config.json`，可用字段及默认值见[本机配置说明](#4-可选配置)。从项目根目录执行 `docker run` 时，加入 `--mount "type=bind,source=$(pwd)/config.json,target=/app/config.json,readonly"`。设置 `login.timeoutMs` 时，将配置挂载到第 2 步的登录容器。设置 `server.port` 时，将第 3 步 `-p` 的容器端口改为同一个值。
 
 也可以通过 `docker run -e` 设置环境变量。镜像已设置 `ZHIHU_HTTP_HOST`、`ZHIHU_PROFILE` 和 `ZHIHU_HEADED`，如需调整这三项，通过 `-e` 覆盖镜像中的值。
+
+如果已在宿主机导出 `ZHIHU_API_KEY`，在第 3 步的 `docker run` 命令中加入 `-e ZHIHU_API_KEY` 即可将密钥传入服务容器。
 
 ## 工具列表
 

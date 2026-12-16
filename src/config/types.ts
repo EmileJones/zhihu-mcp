@@ -3,6 +3,7 @@ export interface AppConfig {
     readonly transport: "http" | "stdio";
     readonly host: string;
     readonly port: number;
+    readonly apiKey?: string;
   };
   readonly browser: {
     readonly profileDir: string;

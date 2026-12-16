@@ -11,11 +11,13 @@ const maxPagesSchema = z.number().int().positive();
 const timerDurationSchema = z.number().int().positive().max(2_147_483_647);
 const portSchema = z.number().int().min(1).max(65535);
 const transportSchema = z.enum(["http", "stdio"]);
+const apiKeySchema = z.string().regex(/^[A-Za-z0-9._~+/-]+=*$/, "must be a non-empty Bearer token");
 const fileConfigSchema = z.strictObject({
   server: z.strictObject({
     transport: transportSchema.optional(),
     host: z.string().trim().min(1).optional(),
     port: portSchema.optional(),
+    apiKey: apiKeySchema.optional(),
   }).optional(),
   browser: z.strictObject({
     headed: z.boolean().optional(),
@@ -74,6 +76,10 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
   if (!transport.success) {
     throw new Error('ZHIHU_TRANSPORT must be "http" or "stdio"');
   }
+  const apiKey = env.ZHIHU_API_KEY ?? file.server?.apiKey;
+  if (apiKey !== undefined && !apiKeySchema.safeParse(apiKey).success) {
+    throw new Error("ZHIHU_API_KEY must be a non-empty Bearer token");
+  }
   const loginTimeoutMs = Number(env.ZHIHU_LOGIN_TIMEOUT_MS ?? file.login?.timeoutMs ?? 60_000);
   if (!timerDurationSchema.safeParse(loginTimeoutMs).success) {
     throw new Error("ZHIHU_LOGIN_TIMEOUT_MS must be an integer between 1 and 2147483647");
@@ -83,6 +89,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
       transport: transport.data,
       host: env.ZHIHU_HTTP_HOST ?? file.server?.host ?? "127.0.0.1",
       port,
+      ...(apiKey === undefined ? {} : { apiKey }),
     }),
     browser: Object.freeze({
       profileDir,
