@@ -1,12 +1,37 @@
+import { mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { errors, type Page } from "playwright";
 import { PNG } from "pngjs";
-import { toString as renderQrCode } from "qrcode";
+import { toBuffer, toString as renderQrCode } from "qrcode";
 import { zhihuOrigin } from "../browser/page.js";
 
 const jsQR: typeof import("jsqr").default = createRequire(import.meta.url)("jsqr");
 
 export function createQrCodeDisplay(write: (message: string) => void): (page: Page) => Promise<void> {
+  return watchQrCode(async payload => {
+    const code = await renderQrCode([{ data: payload, mode: "byte" }], { type: "utf8", margin: 4 });
+    write(`请用知乎 App 扫码并在手机上确认。\n\u001b[30;107m${code}\u001b[0m`);
+  });
+}
+
+export async function createQrCodeImage(write: (message: string) => void, outputDir = tmpdir()) {
+  const directory = await mkdtemp(resolve(outputDir, "zhihu-login-"));
+  const path = join(directory, "qrcode.png");
+  const temporaryPath = join(directory, "qrcode.tmp");
+  return {
+    onPending: watchQrCode(async payload => {
+      const image = await toBuffer([{ data: payload, mode: "byte" }], { margin: 4, scale: 8 });
+      await writeFile(temporaryPath, image, { mode: 0o600, flag: "wx" });
+      await rename(temporaryPath, path);
+      write(`QR_CODE_PATH=${path}`);
+    }),
+    close: () => rm(directory, { recursive: true, force: true }),
+  };
+}
+
+function watchQrCode(publish: (payload: Buffer) => Promise<void>): (page: Page) => Promise<void> {
   const started = performance.now();
   let lastPayload: Buffer | undefined;
   return async page => {
@@ -20,8 +45,7 @@ export function createQrCodeDisplay(write: (message: string) => void): (page: Pa
 
     const payload = Buffer.from(decoded.binaryData);
     if (lastPayload?.equals(payload)) return;
-    const code = await renderQrCode([{ data: payload, mode: "byte" }], { type: "utf8", margin: 4 });
-    write(`请用知乎 App 扫码并在手机上确认。\n\u001b[30;107m${code}\u001b[0m`);
+    await publish(payload);
     lastPayload = payload;
   };
 }

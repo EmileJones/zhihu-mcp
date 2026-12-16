@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,11 +8,13 @@ import { setTimeout as delay } from "node:timers/promises";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import jsQR from "jsqr";
+import { PNG } from "pngjs";
 import { toBuffer } from "qrcode";
 import { test } from "node:test";
 import { BrowserSession } from "../dist/browser/session.js";
 import { loadConfig } from "../dist/config/load.js";
-import { createQrCodeDisplay } from "../dist/login/qrcode.js";
+import { createQrCodeDisplay, createQrCodeImage } from "../dist/login/qrcode.js";
 import { waitForZhihuLogin } from "../dist/login/session.js";
 import { createMcpServer } from "../dist/mcp/server.js";
 import { BrowserZhihuClient } from "../dist/zhihu/browser-client.js";
@@ -122,10 +124,18 @@ test("login detection waits for a session cookie and a normal Zhihu page", {
   }
 });
 
-test("terminal login renders each new QR code from the browser once", {
+test("login renders each new browser QR code once in the terminal and as a temporary PNG", {
   skip: process.env.ZHIHU_TEST_BROWSER !== "1",
   timeout: 20_000,
-}, async () => {
+}, async t => {
+  const output = await mkdtemp(join(tmpdir(), "zhihu-image-test-"));
+  t.after(() => rm(output, { recursive: true, force: true }));
+  const paths = [];
+  const image = await createQrCodeImage(message => {
+    assert.match(message, /^QR_CODE_PATH=/);
+    paths.push(message.slice("QR_CODE_PATH=".length));
+  }, output);
+  t.after(() => image.close());
   const session = await BrowserSession.launch(undefined, false);
   try {
     const pageId = await session.createPage();
@@ -143,7 +153,9 @@ test("terminal login renders each new QR code from the browser once", {
       const messages = [];
       const display = createQrCodeDisplay(message => messages.push(message));
       await display(page);
+      await image.onPending(page);
       assert.equal(messages.length, 0);
+      assert.equal(paths.length, 0);
 
       for (const value of ["fixture-qr-first", "fixture-qr-second"]) {
         await page.locator("canvas").evaluate(async (canvas, dataUrl) => {
@@ -156,6 +168,11 @@ test("terminal login renders each new QR code from the browser once", {
         }, `${imageOrigin}/${value}.png`);
         await display(page);
         await display(page);
+        await image.onPending(page);
+        await image.onPending(page);
+        const png = PNG.sync.read(await readFile(paths.at(-1)));
+        const qr = jsQR(new Uint8ClampedArray(png.data), png.width, png.height);
+        assert.equal(qr?.data, `/${value}.png`);
       }
       assert.equal(messages.length, 2);
       assert.notEqual(messages[0], messages[1]);
@@ -163,10 +180,14 @@ test("terminal login renders each new QR code from the browser once", {
         assert.match(message, /[█▀▄]/);
         assert.doesNotMatch(message, /fixture-qr/);
       }
+      assert.equal(paths.length, 2);
+      assert.equal(paths[0], paths[1]);
     });
   } finally {
     await session.close();
   }
+  await image.close();
+  assert.deepEqual(await readdir(output), []);
 });
 
 function document(body, state) {

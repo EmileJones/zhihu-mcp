@@ -3,11 +3,13 @@ import type { Page } from "playwright";
 import { checkPage, ZhihuError, zhihuOrigin } from "../browser/page.js";
 import { BrowserSession } from "../browser/session.js";
 import type { AppConfig } from "../config/types.js";
-import { createQrCodeDisplay } from "./qrcode.js";
+import { createQrCodeDisplay, createQrCodeImage } from "./qrcode.js";
 
-export type LoginMode = "ui" | "qrcode";
+export type LoginMode = "ui" | "qrcode" | "qrcode-image";
 
-export async function runLogin(mode: LoginMode, config: Pick<AppConfig, "browser" | "login">): Promise<void> {
+export async function runLogin(
+  mode: LoginMode, config: Pick<AppConfig, "browser" | "login">, outputDir?: string,
+): Promise<void> {
   const { storageStatePath } = config.browser;
   const { timeoutMs: loginTimeoutMs } = config.login;
   const cancelled = new AbortController();
@@ -16,6 +18,7 @@ export async function runLogin(mode: LoginMode, config: Pick<AppConfig, "browser
     `登录超时：${loginTimeoutMs / 1_000} 秒内未完成知乎登录，未保存新的登录状态。请重新运行登录命令。`,
   );
   let session: BrowserSession | undefined;
+  let qrImage: Awaited<ReturnType<typeof createQrCodeImage>> | undefined;
   let timeout: ReturnType<typeof setTimeout> | undefined;
   process.once("SIGINT", cancel);
   process.once("SIGTERM", cancel);
@@ -42,7 +45,8 @@ export async function runLogin(mode: LoginMode, config: Pick<AppConfig, "browser
       cancelled.abort(timeoutError);
       void session?.close().catch(() => undefined);
     }, loginTimeoutMs);
-    const onPending = mode === "qrcode" ? createQrCodeDisplay(console.log) : undefined;
+    if (mode === "qrcode-image") qrImage = await createQrCodeImage(console.log, outputDir);
+    const onPending = mode === "qrcode" ? createQrCodeDisplay(console.log) : qrImage?.onPending;
     await waitForZhihuLogin(session, pageId, cancelled.signal, onPending);
     cancelled.signal.throwIfAborted();
     clearTimeout(timeout);
@@ -57,7 +61,11 @@ export async function runLogin(mode: LoginMode, config: Pick<AppConfig, "browser
     clearTimeout(timeout);
     process.off("SIGINT", cancel);
     process.off("SIGTERM", cancel);
-    await session?.close();
+    try {
+      await session?.close();
+    } finally {
+      await qrImage?.close();
+    }
   }
 }
 

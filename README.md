@@ -22,10 +22,13 @@ npm run build
 
 - `npm run login` 打开 Chromium 窗口，在页面中完成登录。
 - `npm run login:qrcode` 在终端显示二维码，用知乎 App 扫码并确认。如果扫码时提示二维码已过期，可按 `Ctrl+C` 后重新运行命令。
+- `npm run login:qrcode:image` 在无头浏览器中生成二维码 PNG，并输出 `QR_CODE_PATH=<绝对路径>`。让执行命令的助手在进程运行期间读取该图片并发给你，再用知乎 App 扫码并确认。二维码更新时，脚本会替换同一文件并再次输出路径。
+
+图片默认写入系统临时目录。也可以指定一个已有的可写目录，例如 `npm run login:qrcode:image -- --output-dir /tmp`。登录成功、超时或取消后，脚本会清理本次生成的图片。
 
 检测到登录成功后，脚本会自动保存快照、关闭浏览器并退出。默认快照路径是 `.zhihu-profile/storage-state.json`。快照含 Cookie 等登录凭据，请保存在本机。
 
-两种模式都在浏览器打开登录页、开始检测登录状态时计时。默认 60 秒，可以通过 `login.timeoutMs` 调整。超时会提示并退出，原有快照会保留。
+三种方式都在浏览器打开登录页、开始检测登录状态时计时。默认 60 秒，可以通过 `login.timeoutMs` 调整。超时会提示并退出，原有快照会保留。
 
 保存登录快照后再启动 MCP 服务。登录失效时，重新运行登录命令并重启服务。
 
@@ -78,11 +81,11 @@ docker pull ghcr.io/emilejones/zhihu-mcp:latest
 docker pull ghcr.io/emilejones/zhihu-mcp:novnc
 ```
 
-`latest` 和 `novnc` 指向正式发布的镜像。需要固定版本时，可以分别使用 `0.1.0` 和 `novnc-0.1.0`。推送 `vMAJOR.MINOR.PATCH` 标签时，GitHub Actions 从对应提交构建两个镜像并发布到 GHCR。
+`latest` 和 `novnc` 指向正式发布的镜像。需要固定版本时，可以分别使用 `0.2.0` 和 `novnc-0.2.0`。推送 `vMAJOR.MINOR.PATCH` 标签时，GitHub Actions 从对应提交构建两个镜像并发布到 GHCR。
 
 ### 2. 在容器中登录
 
-任选一种方式。登录成功后，容器会把快照保存到 `zhihu-mcp-profile` 数据卷并退出。两种方式都从知乎登录页打开后开始计时，默认等待 60 秒。
+任选一种方式。登录成功后，容器会把快照保存到 `zhihu-mcp-profile` 数据卷并退出。二维码和 noVNC 登录都从知乎登录页打开后开始计时，默认等待 60 秒。
 
 #### 方式 A：终端扫码
 
@@ -94,7 +97,23 @@ docker run --rm -it --init --shm-size=512m \
   ghcr.io/emilejones/zhihu-mcp:latest node dist/login/index.js --qrcode
 ```
 
-#### 方式 B：通过 noVNC 登录
+#### 方式 B：读取二维码图片
+
+用普通镜像启动一次性登录容器。看到 `QR_CODE_PATH` 后，在容器仍运行时从另一个终端复制 PNG。
+
+```bash
+docker run --rm --name zhihu-qr-login --init --shm-size=512m \
+  --mount type=volume,source=zhihu-mcp-profile,target=/var/lib/zhihu-mcp \
+  ghcr.io/emilejones/zhihu-mcp:latest node dist/login/index.js --qrcode-image
+```
+
+```bash
+docker cp "zhihu-qr-login:<QR_CODE_PATH 的值>" ./zhihu-login.png
+```
+
+打开或转发 `zhihu-login.png`，用知乎 App 扫码并确认。扫码后可删除复制出来的文件。如果希望助手直接读取宿主机上的文件，可以把一个容器内 `node` 用户有写权限的宿主机目录挂载到 `/qr`，并给登录命令加上 `--output-dir /qr`。输出路径中的 `/qr` 对应挂载的宿主机目录。
+
+#### 方式 C：通过 noVNC 登录
 
 如果不想扫码，或需要使用账号密码等知乎页面提供的登录方式，可以用 noVNC 远程操作容器里的 Chromium。
 
