@@ -6,7 +6,7 @@ on:
       - 'v*'
 
 permissions:
-  contents: read
+  contents: write
   packages: write
 
 jobs:
@@ -57,3 +57,32 @@ jobs:
           docker push "$IMAGE:novnc-$VERSION"
           docker push "$IMAGE:latest"
           docker push "$IMAGE:novnc"
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IMAGE: ${{ steps.release.outputs.image }}
+          VERSION: ${{ steps.release.outputs.version }}
+        shell: bash
+        run: |
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release $GITHUB_REF_NAME already exists"
+            exit 0
+          fi
+
+          gh release create "$GITHUB_REF_NAME" \
+            --repo "$GITHUB_REPOSITORY" \
+            --verify-tag \
+            --title "$GITHUB_REF_NAME" \
+            --generate-notes \
+            --notes-file - <<EOF
+          ## Docker 镜像
+
+          \`\`\`bash
+          # MCP 服务
+          docker pull $IMAGE:$VERSION
+
+          # noVNC 登录
+          docker pull $IMAGE:novnc-$VERSION
+          \`\`\`
+          EOF
