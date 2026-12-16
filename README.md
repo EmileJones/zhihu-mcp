@@ -143,7 +143,7 @@ HTTP 入口适用于服务端客户端调用，带 `Origin` 的浏览器请求�
 | `zhihu_get_answer` | `questionId`、`answerId` | 回答正文 `contentText` 及其完整性状态 `contentComplete` |
 | `zhihu_list_comments` | `questionId`、`answerId` | 主评论及随附回复 `inlineReplies`，`sort` 可选 `score` 或 `ts`，默认 `score` |
 | `zhihu_list_comment_replies` | `questionId`、`answerId`、`rootCommentId` | 指定主评论下的回复列表，`replyToCommentId` 表示被回复的评论 |
-| `zhihu_view_images` | `urls` | 批量查看 1–4 张知乎图片，逐项报告结果并返回成功图片 |
+| `zhihu_view_image` | `url` | 查看一张知乎图片，成功时返回一个 MCP 图片块 |
 
 搜索命中的回答可以直接用 `zhihu_get_answer` 读取。要按问题页的默认排序选回答，先调用 `zhihu_list_answers`。读取楼中楼时，把 `zhihu_list_comments` 返回的主评论 `commentId` 作为 `rootCommentId`。
 
@@ -169,4 +169,4 @@ HTTP 入口适用于服务端客户端调用，带 `Origin` 的浏览器请求�
 
 图片链接用 `[{ "index": 1, "url": "https://picx.zhimg.com/..." }]` 表示。`index` 对应文本中的编号，无法取得可用地址时 `url` 为 `null`，无图时返回 `[]`。回答及评论正文使用 `images`，问题补充说明使用 `detailImages`，搜索标题使用 `titleImages`，搜索和回答列表的摘要使用 `excerptImages`。查看回答详情时，正文和 `images` 一起返回。
 
-把需要查看的图片地址放入 `zhihu_view_images` 的 `urls` 数组。工具只接受 HTTPS 知乎图片 CDN 地址，支持 JPEG、PNG、GIF 和 WebP，每张图最多 2 MiB、等待 10 秒。`structuredContent.images` 按输入顺序报告每张图的结果，支持图像输入的 MCP 客户端可从 `content` 中读取成功的图片。
+将需要查看的图片地址作为 `url` 传给 `zhihu_view_image`。工具只接受 HTTPS 知乎图片 CDN 地址，支持 JPEG、PNG、GIF 和 WebP，单张图最多 2 MiB，下载超时为 10 秒。成功时 `content` 只有一个 `image` 块。失败时返回 `isError: true` 和一条带错误码的文本。

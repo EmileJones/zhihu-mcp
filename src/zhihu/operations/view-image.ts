@@ -1,5 +1,4 @@
 import { z } from "zod";
-import type { ContentBlock } from "@modelcontextprotocol/sdk/types.js";
 import type { McpTool } from "../../mcp/tool.js";
 import { imageUrl } from "../utils/image-url.js";
 
@@ -8,16 +7,15 @@ const imageTimeoutMs = 10_000;
 const mimeTypeSchema = z.enum(["image/jpeg", "image/png", "image/gif", "image/webp"]);
 type ImageMimeType = z.infer<typeof mimeTypeSchema>;
 
-const resultRef = { index: z.number().int().positive(), url: z.string() };
-const outputSchema = z.object({
-  images: z.array(z.discriminatedUnion("ok", [
-    z.object({ ...resultRef, ok: z.literal(true), mimeType: mimeTypeSchema }),
-    z.object({ ...resultRef, ok: z.literal(false), reason: z.enum([
-      "invalid_url", "redirect", "http_error", "unsupported_image", "too_large", "timeout", "download_failed",
-    ]) }),
-  ])),
-});
-type ImageResult = z.infer<typeof outputSchema>["images"][number];
+const failureMessages = {
+  invalid_url: "请输入 HTTPS 知乎图片 CDN 地址。",
+  redirect: "图片地址返回了重定向。",
+  http_error: "图片服务器返回了 HTTP 错误。",
+  unsupported_image: "图片格式不受支持或响应内容与格式不符。",
+  too_large: "图片超过 2 MiB。",
+  timeout: "下载图片超时。",
+  download_failed: "下载图片失败。",
+};
 
 function hasImageSignature(data: Buffer, mimeType: ImageMimeType): boolean {
   switch (mimeType) {
@@ -29,10 +27,8 @@ function hasImageSignature(data: Buffer, mimeType: ImageMimeType): boolean {
   }
 }
 
-async function downloadImage(url: string, index: number, fetchImage: typeof fetch) {
-  const failure = (reason: Extract<ImageResult, { ok: false }>["reason"]) => ({
-    result: { index, url, ok: false as const, reason },
-  });
+async function downloadImage(url: string, fetchImage: typeof fetch) {
+  const failure = (code: keyof typeof failureMessages) => ({ code, message: failureMessages[code] });
   const target = imageUrl(url);
   if (!target) return failure("invalid_url");
 
@@ -62,7 +58,7 @@ async function downloadImage(url: string, index: number, fetchImage: typeof fetc
     }
     const data = Buffer.concat(chunks, bytes);
     if (!hasImageSignature(data, mime.data)) return failure("unsupported_image");
-    return { result: { index, url, ok: true as const, mimeType: mime.data }, data };
+    return { mimeType: mime.data, data };
   } catch {
     return failure(signal.aborted ? "timeout" : "download_failed");
   } finally {
@@ -70,29 +66,24 @@ async function downloadImage(url: string, index: number, fetchImage: typeof fetc
   }
 }
 
-export function viewImagesTool(fetchImage: typeof fetch = fetch): McpTool {
-  const name = "zhihu_view_images";
+export function viewImageTool(fetchImage: typeof fetch = fetch): McpTool {
+  const name = "zhihu_view_image";
   return {
     name,
     register(server) {
       server.registerTool(name, {
-        description: "批量查看知乎图片，按需传入正文或摘要图片列表中的 URL，一次最多 4 张。",
+        description: "查看一张知乎图片，传入正文或摘要图片列表中的 URL。",
         inputSchema: z.object({
-          urls: z.array(z.string().max(4096)).min(1).max(4).describe("要查看的知乎图片地址"),
+          url: z.string().min(1).max(4096).describe("要查看的知乎图片地址"),
         }),
-        outputSchema,
-      }, async ({ urls }) => {
-        const downloads = await Promise.all(urls.map((url, index) => downloadImage(url, index + 1, fetchImage)));
-        const structuredContent = { images: downloads.map(download => download.result) };
-        const content: ContentBlock[] = [{ type: "text", text: JSON.stringify(structuredContent) }];
-        for (const download of downloads) {
-          if ("data" in download) {
-            const { result, data } = download;
-            content.push({ type: "text", text: `图片 ${result.index}` });
-            content.push({ type: "image", mimeType: result.mimeType, data: data.toString("base64") });
-          }
+      }, async ({ url }) => {
+        const download = await downloadImage(url, fetchImage);
+        if ("code" in download) {
+          return { isError: true, content: [{ type: "text", text: JSON.stringify(download) }] };
         }
-        return { structuredContent, content };
+        return {
+          content: [{ type: "image", mimeType: download.mimeType, data: download.data.toString("base64") }],
+        };
       });
     },
   };

@@ -7,7 +7,7 @@ import { ZhihuError } from "../dist/browser/page.js";
 import { createMcpServer } from "../dist/mcp/server.js";
 import { defineTool } from "../dist/mcp/tool.js";
 import { ZhihuMcpClient } from "../dist/zhihu/mcp-client.js";
-import { viewImagesTool } from "../dist/zhihu/operations/view-images.js";
+import { viewImageTool } from "../dist/zhihu/operations/view-image.js";
 
 test("MCP lists schemas, validates IDs and dispatches tools from different providers", async () => {
   const questionId = "2099463451399796522";
@@ -35,8 +35,10 @@ test("MCP lists schemas, validates IDs and dispatches tools from different provi
     await client.connect(clientTransport);
     const { tools } = await client.listTools();
     assert.equal(tools.length, 8);
-    assert.ok(tools.some(tool => tool.name === "zhihu_view_images"));
-    for (const tool of tools.filter(tool => tool.name.startsWith("zhihu_") && tool.name !== "zhihu_view_images")) {
+    const imageTool = tools.find(tool => tool.name === "zhihu_view_image");
+    assert.deepEqual(imageTool.inputSchema.required, ["url"]);
+    assert.equal(imageTool.outputSchema, undefined);
+    for (const tool of tools.filter(tool => tool.name.startsWith("zhihu_") && tool !== imageTool)) {
       const schema = tool.outputSchema.properties.items?.items ?? tool.outputSchema;
       assert.equal(schema.properties.url.type, "string", tool.name);
       assert.ok(schema.required.includes("url"), tool.name);
@@ -74,11 +76,11 @@ test("MCP lists schemas, validates IDs and dispatches tools from different provi
   }
 });
 
-test("MCP views a batch of images and reports failures in request order", async t => {
+test("MCP returns one image block or one error for a single image URL", async t => {
   const origin = "https://picx.zhimg.com";
   const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l74AAAAASUVORK5CYII=", "base64");
   const requested = [];
-  const tool = viewImagesTool(async (url, options) => {
+  const tool = viewImageTool(async (url, options) => {
     requested.push(url);
     assert.equal(options.redirect, "manual");
     assert.equal(options.credentials, "omit");
@@ -101,34 +103,35 @@ test("MCP views a batch of images and reports failures in request order", async 
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   await server.connect(serverTransport);
   await client.connect(clientTransport);
-  const call = urls => client.callTool({ name: tool.name, arguments: { urls } });
+  const call = url => client.callTool({ name: tool.name, arguments: { url } });
+  const expectError = async (url, code) => {
+    const result = await call(url);
+    assert.equal(result.isError, true);
+    assert.equal(result.structuredContent, undefined);
+    assert.equal(result.content.length, 1);
+    assert.equal(result.content[0].type, "text");
+    assert.equal(JSON.parse(result.content[0].text).code, code);
+  };
 
-  assert.equal((await call([])).isError, true);
-  assert.equal((await call(Array(5).fill(`${origin}/image.png`))).isError, true);
-  const foreign = "https://zhimg.com.example.org/image.png";
-  const batch = await call([`${origin}/first.png`, foreign, `${origin}/redirect`, `${origin}/second.png`]);
-  assert.deepEqual(batch.structuredContent.images, [
-    { index: 1, url: `${origin}/first.png`, ok: true, mimeType: "image/png" },
-    { index: 2, url: foreign, ok: false, reason: "invalid_url" },
-    { index: 3, url: `${origin}/redirect`, ok: false, reason: "redirect" },
-    { index: 4, url: `${origin}/second.png`, ok: true, mimeType: "image/png" },
-  ]);
-  assert.deepEqual(requested, [`${origin}/first.png`, `${origin}/redirect`, `${origin}/second.png`]);
-  assert.deepEqual(JSON.parse(batch.content[0].text), batch.structuredContent);
+  assert.equal((await client.callTool({ name: tool.name, arguments: { urls: [`${origin}/image.png`] } })).isError, true);
+  await expectError("https://zhimg.com.example.org/image.png", "invalid_url");
+  assert.deepEqual(requested, []);
   const image = { type: "image", mimeType: "image/png", data: png.toString("base64") };
-  assert.deepEqual(batch.content.slice(1), [
-    { type: "text", text: "图片 1" }, image, { type: "text", text: "图片 4" }, image,
-  ]);
+  const url = `${origin}/image.png`;
+  assert.deepEqual(await call(url), { content: [image] });
+  assert.deepEqual(await call(url), { content: [image] });
+  assert.deepEqual(requested, [url, url]);
 
-  const failures = await call(["oversize-header", "oversize-body", "fake"].map(path => `${origin}/${path}`));
-  assert.deepEqual(failures.structuredContent.images.map(item => item.reason),
-    ["too_large", "too_large", "unsupported_image"]);
+  await expectError(`${origin}/redirect`, "redirect");
+  await expectError(`${origin}/oversize-header`, "too_large");
+  await expectError(`${origin}/oversize-body`, "too_large");
+  await expectError(`${origin}/fake`, "unsupported_image");
   const timeout = t.mock.method(AbortSignal, "timeout", milliseconds => {
     assert.equal(milliseconds, 10_000);
     return AbortSignal.abort();
   });
   try {
-    assert.equal((await call([`${origin}/slow.png`])).structuredContent.images[0].reason, "timeout");
+    await expectError(`${origin}/slow.png`, "timeout");
   } finally {
     timeout.mock.restore();
   }

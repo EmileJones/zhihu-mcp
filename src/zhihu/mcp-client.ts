@@ -7,7 +7,7 @@ import { commentReply, listCommentsInput, listRepliesInput, rootComment } from "
 import { pageResultSchema } from "./entity/pagination.js";
 import { getQuestionInput, questionDetail, questionHit, searchQuestionsInput } from "./entity/question.js";
 import type { ZhihuOperations } from "./operations.js";
-import { viewImagesTool } from "./operations/view-images.js";
+import { viewImageTool } from "./operations/view-image.js";
 
 function defineTool<Input extends z.ZodObject, Output extends z.ZodObject>(
   definition: ToolDefinition<Input, Output>,
@@ -46,7 +46,7 @@ export class ZhihuMcpClient implements McpProvider {
       }),
       defineTool({
         name: "zhihu_get_answer",
-        description: "读取指定知乎回答的正文、图片地址和完整性状态。可用 zhihu_view_images 查看图片。",
+        description: "读取指定知乎回答的正文、图片地址和完整性状态。可用 zhihu_view_image 查看图片。",
         inputSchema: getAnswerInput,
         outputSchema: answerDetail,
         execute: input => this.operations.getAnswer(input),
@@ -65,7 +65,7 @@ export class ZhihuMcpClient implements McpProvider {
         outputSchema: pageResultSchema(commentReply),
         execute: input => this.operations.listCommentReplies(input),
       }),
-      viewImagesTool(),
+      viewImageTool(),
     ];
   }
 }
