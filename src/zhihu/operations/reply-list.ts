@@ -30,7 +30,7 @@ export class ReplyList {
     const response = await afterResponse(page, `/api/v4/comment_v5/comment/${rootId}/child_comment`,
       () => true, () => button.click({ timeout }), timeout);
     const { data, end } = await listPayload(response, timeout);
-    const added = this.results.append(repliesFrom(data, this.root.answerId, rootId));
+    const added = this.results.append(repliesFrom(data, this.root, rootId));
     this.results.end = end;
     return added;
   }

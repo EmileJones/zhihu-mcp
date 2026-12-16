@@ -1,6 +1,7 @@
 import { parseFragment, type DefaultTreeAdapterTypes } from "parse5";
 import type { Response } from "playwright";
 import { ZhihuError } from "../../browser/page.js";
+import { imageUrl } from "./image-url.js";
 
 export type RecordData = Record<string, unknown>;
 
@@ -48,20 +49,33 @@ export function parseJson(raw: string): RecordData {
 type ChildNode = DefaultTreeAdapterTypes.ChildNode;
 const blocks = new Set(["article", "div", "p", "pre", "li", "blockquote", "h1", "h2", "h3", "tr"]);
 
-function renderText(node: ChildNode): string {
-  if ("value" in node) return node.value;
-  if (!("tagName" in node) || ["script", "style"].includes(node.tagName)) return "";
-  if (node.tagName === "br") return "\n";
-  if (node.tagName === "img") {
-    const caption = node.attrs.find(attr => attr.name === "alt")?.value.trim();
-    return caption ? `[图片：${caption}]` : "[图片]";
+export function parseRichText(html: string) {
+  const images: { index: number; url: string | null }[] = [];
+
+  function renderText(node: ChildNode): string {
+    if ("value" in node) return node.value;
+    if (!("tagName" in node) || ["script", "style", "noscript"].includes(node.tagName)) return "";
+    if (node.tagName === "br") return "\n";
+    if (node.tagName === "img") {
+      const index = images.length + 1;
+      let url: string | null = null;
+      for (const name of ["data-original", "data-actualsrc", "src"]) {
+        const value = node.attrs.find(attr => attr.name === name)?.value;
+        if (value && (url = imageUrl(value))) break;
+      }
+      images.push({ index, url });
+      const caption = node.attrs.find(attr => attr.name === "alt")?.value.trim();
+      return caption ? `[图片${index}：${caption}]` : `[图片${index}]`;
+    }
+    const body = node.childNodes.map(renderText).join("");
+    return blocks.has(node.tagName) ? `\n${body}\n` : body;
   }
-  const body = node.childNodes.map(renderText).join("");
-  return blocks.has(node.tagName) ? `\n${body}\n` : body;
+
+  return { text: parseFragment(html).childNodes.map(renderText).join("").trim(), images };
 }
 
 export function htmlToText(html: string): string {
-  return parseFragment(html).childNodes.map(renderText).join("").trim();
+  return parseRichText(html).text;
 }
 
 function initialScript(nodes: ChildNode[]): string | undefined {

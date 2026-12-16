@@ -65,7 +65,7 @@ export class CommentList {
   private async append(response: Response, timeout: number): Promise<number> {
     const { data, end } = await listPayload(response, timeout);
     const comments = data.flatMap(row => {
-      const root = rootFrom(row, this.ref.answerId);
+      const root = rootFrom(row, this.ref);
       if (!root) return [];
       if (!this.roots.has(root.commentId)) this.roots.set(root.commentId, root);
       return [root];

@@ -24,11 +24,13 @@ const answerId = "2108470689497879025";
 const rootCommentId = "11623453195";
 const answerPath = `/question/${questionId}/answer/${answerId}`;
 const commentsPath = `/api/v4/comment_v5/answers/${answerId}/root_comment`;
+const chartUrl = "https://picx.zhimg.com/chart.png";
 const answer = { id: answerId, question: { id: questionId },
-  content: '<p>Answer body</p><p><img src="https://example.test/chart.png" alt="Chart"> <img src="https://example.test/photo.png"></p>',
+  excerpt: `<img src="${chartUrl}">`,
+  content: `<p>Answer body</p><p><img src="${chartUrl}" alt="Chart"> <img src="https://example.test/photo.png"></p>`,
   contentNeedTruncated: false };
-const firstComment = { id: rootCommentId, content: "Root", child_comment_count: 2,
-  child_comments: [{ id: "11", content: "First", reply_root_comment_id: rootCommentId }] };
+const firstComment = { id: rootCommentId, content: `Root <img src="${chartUrl}">`, child_comment_count: 2,
+  child_comments: [{ id: "11", content: `First <img src="${chartUrl}">`, reply_root_comment_id: rootCommentId }] };
 
 test("a fresh context restores a login snapshot and queues page operations", {
   skip: process.env.ZHIHU_TEST_BROWSER !== "1",
@@ -198,7 +200,7 @@ async function serveFixture(route, addresses) {
         const id = String(firstId + offset + index);
         const title = `${keyword} ${offset + index + 1}`;
         const object = !offset && index === 0
-          ? { type: "answer", id: `99${id}`, question: { id, type: "question", name: title } }
+          ? { type: "answer", id: `99${id}`, excerpt: answer.excerpt, question: { id, type: "question", name: title } }
           : { type: "question", id, title };
         return { type: "search_result", object };
       }),
@@ -260,7 +262,7 @@ test("stdio starts the service with its own Chromium", {
       env: { ...process.env, ZHIHU_CONFIG: configPath },
     });
     await client.connect(transport);
-    assert.equal((await client.listTools()).tools.length, 6);
+    assert.equal((await client.listTools()).tools.length, 7);
   } finally {
     await client.close();
     await rm(profile, { recursive: true, force: true });
@@ -309,14 +311,17 @@ test("MCP tools expire idle searches and read details after a document reload", 
       const result = await client.callTool({ name, arguments: args });
       assert.notEqual(result.isError, true, JSON.stringify(result));
       const text = result.content[0].text;
-      assert.doesNotMatch(text, /"(?:url|contentHtml|cachedCount|stopReason)"\s*:/);
+      assert.doesNotMatch(text, /"(?:contentHtml|cachedCount|stopReason)"\s*:/);
       assert.deepEqual(JSON.parse(text), JSON.parse(JSON.stringify(result.structuredContent)));
       return result.structuredContent;
     };
-    assert.equal((await client.listTools()).tools.length, 6);
+    assert.equal((await client.listTools()).tools.length, 7);
     const firstPageA = await call("zhihu_search_questions", { keyword: "A", limit: 20 });
     assert.equal(firstPageA.items[0].questionId, "1");
+    assert.equal(firstPageA.items[0].url, `${origin}/question/1`);
     assert.equal(firstPageA.items[0].title, "A 1");
+    assert.deepEqual(firstPageA.items[0].titleImages, []);
+    assert.deepEqual(firstPageA.items[0].excerptImages, [{ index: 1, url: chartUrl }]);
     assert.deepEqual(firstPageA.items[0].matchedAnswerIds, ["991"]);
     await call("zhihu_search_questions", { keyword: "B", limit: 20 });
     const pageA = await call("zhihu_search_questions", { keyword: "A", offset: 20, limit: 10 });
@@ -327,17 +332,30 @@ test("MCP tools expire idle searches and read details after a document reload", 
     assert.deepEqual(searches, ["A:0", "B:0", "A:20"]);
     const question = await call("zhihu_get_question", { questionId });
     assert.equal(question.questionId, questionId);
+    assert.equal(question.url, `${origin}/question/${questionId}`);
     assert.equal(question.detailText, "Fixture detail");
+    assert.deepEqual(question.detailImages, []);
     assert.equal(Object.hasOwn(question, "detailHtml"), false);
     assert.equal(observed.filter(path => path === `/question/${questionId}`).length, 2);
     const answers = await call("zhihu_list_answers", { questionId, limit: 1 });
     assert.deepEqual(answers.items.map(item => item.answerId), [answerId]);
+    assert.equal(answers.items[0].url, `${origin}${answerPath}`);
+    assert.equal(answers.items[0].excerpt, "[图片1]");
+    assert.deepEqual(answers.items[0].excerptImages, [{ index: 1, url: chartUrl }]);
     assert.ok(openPages().includes(`/question/${questionId}`));
     const result = await call("zhihu_get_answer", { questionId, answerId });
-    assert.equal(result.contentText, "Answer body\n\n[图片：Chart] [图片]");
+    assert.equal(result.url, `${origin}${answerPath}`);
+    assert.equal(result.contentText, "Answer body\n\n[图片1：Chart] [图片2]");
+    assert.deepEqual(result.images, [{ index: 1, url: chartUrl }, { index: 2, url: null }]);
+    assert.equal(Object.hasOwn(result, "excerpt"), false);
+    assert.equal(Object.hasOwn(result, "excerptImages"), false);
     assert.equal(observed.filter(path => path === answerPath).length, 2);
     const comments = await call("zhihu_list_comments", { questionId, answerId });
     assert.equal(comments.items[0]?.commentId, rootCommentId, JSON.stringify({ comments, observed }));
+    assert.equal(comments.items[0].url, `${origin}${answerPath}`);
+    assert.deepEqual(comments.items[0].inlineReplies.map(reply => reply.url), [`${origin}${answerPath}`]);
+    assert.deepEqual(comments.items[0].images, [{ index: 1, url: chartUrl }]);
+    assert.deepEqual(comments.items[0].inlineReplies[0].images, [{ index: 1, url: chartUrl }]);
     assert.ok(openPages().includes(answerPath));
     const nextAnswers = await call("zhihu_list_answers", { questionId, offset: 1, limit: 1 });
     assert.deepEqual(nextAnswers.items.map(item => item.answerId), ["12"]);
@@ -348,6 +366,8 @@ test("MCP tools expire idle searches and read details after a document reload", 
     assert.ok(!openPages().includes(`/question/${questionId}`));
     const replies = await call("zhihu_list_comment_replies", { questionId, answerId, rootCommentId });
     assert.equal(replies.items[1]?.replyToCommentId, "11", JSON.stringify(replies));
+    assert.deepEqual(replies.items.map(reply => reply.url), [`${origin}${answerPath}`, `${origin}${answerPath}`]);
+    assert.deepEqual(replies.items.map(reply => reply.images), [[{ index: 1, url: chartUrl }], []]);
     assert.ok(!openPages().includes(answerPath));
     assert.deepEqual(await call("zhihu_list_comments", { questionId, answerId }), comments);
     assert.deepEqual(await call("zhihu_list_comment_replies", { questionId, answerId, rootCommentId }), replies);

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { checkStatus } from "../dist/browser/page.js";
 import { Collection, fillPage } from "../dist/zhihu/utils/pagination.js";
-import { htmlToText, parseJson } from "../dist/zhihu/utils/parse.js";
+import { htmlToText, parseJson, parseRichText } from "../dist/zhihu/utils/parse.js";
 import { pageStop } from "../dist/zhihu/entity/pagination.js";
 
 test("parsing preserves unsafe integer IDs and text layout", async () => {
@@ -11,6 +11,24 @@ test("parsing preserves unsafe integer IDs and text layout", async () => {
   const question = parseJson(raw).initialState.entities.questions["2099463451399796522"];
   assert.equal(question.id, "2099463451399796522");
   assert.equal(htmlToText(question.detail), "First\n\n  code\n  block");
+});
+
+test("image numbering skips noscript fallbacks and restarts for each conversion", () => {
+  const html = '<p><noscript><img alt="Fallback"></noscript><img alt=" Chart "> <span><img alt=" "></span></p>';
+  assert.equal(htmlToText(html), "[图片1：Chart] [图片2]");
+  assert.equal(htmlToText("<img>"), "[图片1]");
+  const source = '<noscript><img src="https://picx.zhimg.com/fallback.png"></noscript>' +
+    '<img data-original="https://picx.zhimg.com/original.png" src="https://picx.zhimg.com/thumb.png">' +
+    '<img data-original="https://zhimg.com.example.org/foreign.png" data-actualsrc="//picx.zhimg.com/actual.png">' +
+    '<img src="data:image/png;base64,AAA">';
+  assert.deepEqual(parseRichText(source), {
+    text: "[图片1][图片2][图片3]",
+    images: [
+      { index: 1, url: "https://picx.zhimg.com/original.png" },
+      { index: 2, url: "https://picx.zhimg.com/actual.png" },
+      { index: 3, url: null },
+    ],
+  });
 });
 
 test("cached ranges are sliced after deduplication and never jump to a deep offset", async () => {

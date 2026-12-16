@@ -4,7 +4,8 @@ import type { PageState } from "../../browser/session.js";
 import { pageStop, type PageQuery, type PageStopReason } from "../entity/pagination.js";
 import type { QuestionHit } from "../entity/question.js";
 import { Collection, fillPage } from "../utils/pagination.js";
-import { htmlToText, id, listPayload, record, text } from "../utils/parse.js";
+import { id, listPayload, parseRichText, record, text } from "../utils/parse.js";
+import { questionUrl } from "../utils/urls.js";
 
 const searchPath = "/api/v4/search_v3";
 
@@ -79,10 +80,12 @@ export class QuestionSearch {
       const title = text(question.title) || text(question.name);
       if (!questionId || !title || (object.type !== "question" && object.type !== "answer")) return [];
       const answerId = object.type === "answer" ? id(object.id) : undefined;
+      const parsedTitle = parseRichText(title);
       const excerpt = text(object.excerpt);
+      const parsedExcerpt = parseRichText(excerpt ?? "");
       return [{
-        questionId, title: htmlToText(title),
-        excerpt: excerpt === undefined ? undefined : htmlToText(excerpt),
+        questionId, url: questionUrl(questionId), title: parsedTitle.text, titleImages: parsedTitle.images,
+        excerpt: excerpt === undefined ? undefined : parsedExcerpt.text, excerptImages: parsedExcerpt.images,
         matchedAnswerIds: answerId ? [answerId] : [],
       }];
     });

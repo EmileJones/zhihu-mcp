@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { answerRef } from "./answer.js";
+import { imageReferences } from "./image.js";
 import { pageQueryShape } from "./pagination.js";
 import { zhihuId } from "./question.js";
 
@@ -16,9 +17,11 @@ export const listRepliesInput = z.object({
 export const commentReply = z.object({
   commentId: zhihuId.describe("评论 ID"),
   answerId: answerRef.answerId,
+  url: z.url().describe("评论所属回答的知乎原文链接"),
   rootCommentId: zhihuId.describe("所属根评论 ID"),
   replyToCommentId: zhihuId.nullable().describe("被回复的评论 ID"),
   contentText: z.string().describe("评论正文文本"),
+  images: imageReferences,
   authorName: z.string().optional().describe("公开作者名称"),
   createdAt: z.string().optional().describe("创建时间，ISO 8601"),
   likeCount: z.number().int().nonnegative().optional().describe("点赞数"),

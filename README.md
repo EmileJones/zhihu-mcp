@@ -1,6 +1,6 @@
 # 知乎 MCP
 
-让 MCP 客户端搜索知乎问题、阅读回答正文，并查看评论和楼中楼回复。服务通过 Playwright 驱动 Chromium，默认以无头模式运行，支持 `stdio` 和 Streamable HTTP。六个工具均为只读。
+让 MCP 客户端搜索知乎问题、阅读回答正文，并查看评论、楼中楼回复和图片。服务通过 Playwright 驱动 Chromium，默认以无头模式运行，支持 `stdio` 和 Streamable HTTP。七个工具均为只读。
 
 [快速开始](#快速开始) · [Docker](#docker) · [工具列表](#工具列表) · [可选配置](#4-可选配置)
 
@@ -143,8 +143,11 @@ HTTP 入口适用于服务端客户端调用，带 `Origin` 的浏览器请求�
 | `zhihu_get_answer` | `questionId`、`answerId` | 回答正文 `contentText` 及其完整性状态 `contentComplete` |
 | `zhihu_list_comments` | `questionId`、`answerId` | 主评论及随附回复 `inlineReplies`，`sort` 可选 `score` 或 `ts`，默认 `score` |
 | `zhihu_list_comment_replies` | `questionId`、`answerId`、`rootCommentId` | 指定主评论下的回复列表，`replyToCommentId` 表示被回复的评论 |
+| `zhihu_view_images` | `urls` | 批量查看 1–4 张知乎图片，逐项报告结果并返回成功图片 |
 
 搜索命中的回答可以直接用 `zhihu_get_answer` 读取。要按问题页的默认排序选回答，先调用 `zhihu_list_answers`。读取楼中楼时，把 `zhihu_list_comments` 返回的主评论 `commentId` 作为 `rootCommentId`。
+
+每条问题和回答都带有原文链接 `url`。主评论和回复的 `url` 指向它们所属的回答。
 
 ### 分页与正文
 
@@ -162,4 +165,8 @@ HTTP 入口适用于服务端客户端调用，带 `Origin` 的浏览器请求�
 
 列表结果由 `items` 和 `page` 组成。`page` 包含 `offset`、`limit` 和 `hasMore`。`hasMore` 为 `true` 表示缓存中已有后续条目，`false` 表示已确认读到末尾，`null` 表示尚无法确认。服务会在一次调用里逐批补齐请求区间，并保留整批去重结果。已读完的列表可在结果缓存有效期内继续分页读取。遇到访问限制或加载停滞时，可能返回部分结果；较长的评论回复串也可能只返回首批可读取的回复。
 
-问题说明和正文为纯文本。图片在原位置显示为 `[图片]`，有替代文字时显示为 `[图片：替代文字]`。
+问题说明和正文为纯文本。图片按出现顺序在原位置显示为 `[图片1]`、`[图片2]` 等。有替代文字时显示为 `[图片1：替代文字]`。`<noscript>` 中的备用内容会跳过。
+
+图片链接用 `[{ "index": 1, "url": "https://picx.zhimg.com/..." }]` 表示。`index` 对应文本中的编号，无法取得可用地址时 `url` 为 `null`，无图时返回 `[]`。回答及评论正文使用 `images`，问题补充说明使用 `detailImages`，搜索标题使用 `titleImages`，搜索和回答列表的摘要使用 `excerptImages`。查看回答详情时，正文和 `images` 一起返回。
+
+把需要查看的图片地址放入 `zhihu_view_images` 的 `urls` 数组。工具只接受 HTTPS 知乎图片 CDN 地址，支持 JPEG、PNG、GIF 和 WebP，每张图最多 2 MiB、等待 10 秒。`structuredContent.images` 按输入顺序报告每张图的结果，支持图像输入的 MCP 客户端可从 `content` 中读取成功的图片。
