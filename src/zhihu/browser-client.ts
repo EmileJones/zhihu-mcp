@@ -1,6 +1,6 @@
 import type { Page } from "playwright";
 import type { PageSession, PageState } from "../browser/session.js";
-import type { ZhihuConfig } from "../config.js";
+import type { AppConfig } from "../config/types.js";
 import { getAnswerInput, listAnswersInput, type AnswerSummary, type GetAnswerInput, type ListAnswersInput } from "./entity/answer.js";
 import { listCommentsInput, listRepliesInput, type CommentReply, type ListCommentsInput, type ListRepliesInput, type RootComment } from "./entity/comment.js";
 import { pageStop, type PageQuery, type PageResult, type PageStopReason } from "./entity/pagination.js";
@@ -37,7 +37,7 @@ type PageData = {
 class CompletedLists<Item> {
   private readonly entries = new Map<string, { results: Collection<Item>; expiresAt: number }>();
 
-  constructor(private readonly config: ZhihuConfig) {}
+  constructor(private readonly config: AppConfig["pageCache"]) {}
 
   read(key: string, query: Required<PageQuery>): PageResult<Item> | undefined {
     const entry = this.entries.get(key);
@@ -50,7 +50,7 @@ class CompletedLists<Item> {
 
   remember(key: string, results: Collection<Item>): void {
     this.entries.delete(key);
-    this.entries.set(key, { results, expiresAt: performance.now() + this.config.pageIdleTtlMs });
+    this.entries.set(key, { results, expiresAt: performance.now() + this.config.idleTtlMs });
     if (this.entries.size > this.config.maxPages) {
       const oldest = this.entries.keys().next().value;
       if (oldest !== undefined) this.entries.delete(oldest);
@@ -69,12 +69,12 @@ export class BrowserZhihuClient implements ZhihuOperations {
   private readonly completedComments: CompletedLists<RootComment>;
   private readonly completedReplies: CompletedLists<CommentReply>;
 
-  constructor(private readonly browser: PageSession, private readonly config: ZhihuConfig) {
-    this.pages = new PageCache(browser, config);
-    this.completedSearches = new CompletedLists(config);
-    this.completedAnswers = new CompletedLists(config);
-    this.completedComments = new CompletedLists(config);
-    this.completedReplies = new CompletedLists(config);
+  constructor(private readonly browser: PageSession, private readonly config: Pick<AppConfig, "browser" | "pageCache">) {
+    this.pages = new PageCache(browser, config.pageCache);
+    this.completedSearches = new CompletedLists(config.pageCache);
+    this.completedAnswers = new CompletedLists(config.pageCache);
+    this.completedComments = new CompletedLists(config.pageCache);
+    this.completedReplies = new CompletedLists(config.pageCache);
   }
 
   async searchQuestions(input: SearchQuestionsInput): Promise<PageResult<QuestionHit>> {
@@ -88,7 +88,7 @@ export class BrowserZhihuClient implements ZhihuOperations {
     try {
       const search = entry.data.search ??= new QuestionSearch(keyword);
       return await this.browser.withPage(await this.pageId(entry), async (page, state) => {
-        const result = await search.read(page, state, query, this.config.responseTimeoutMs);
+        const result = await search.read(page, state, query, this.config.browser.responseTimeoutMs);
         if (search.results.end) {
           this.completedSearches.remember(key, search.results);
           entry.data.finished = true;
@@ -106,7 +106,7 @@ export class BrowserZhihuClient implements ZhihuOperations {
     const entry = await this.pages.acquire(key, true);
     try {
       return await this.browser.withPage(await this.pageId(entry), page =>
-        readQuestion(page, validated, this.config.responseTimeoutMs));
+        readQuestion(page, validated, this.config.browser.responseTimeoutMs));
     } finally {
       await this.pages.release(key, entry, false);
     }
@@ -127,7 +127,7 @@ export class BrowserZhihuClient implements ZhihuOperations {
           if (query.offset !== 0) return this.empty<AnswerSummary>(query, "offset_not_loaded");
           const list = new AnswerList(questionId, sort);
           try {
-            await list.open(page, this.config.responseTimeoutMs);
+            await list.open(page, this.config.browser.responseTimeoutMs);
           } catch (error) {
             return list.results.read(query, pageStop(error));
           }
@@ -152,7 +152,7 @@ export class BrowserZhihuClient implements ZhihuOperations {
     const entry = await this.pages.acquire(key, true);
     try {
       return await this.browser.withPage(await this.pageId(entry), page =>
-        readAnswer(page, ref, this.config.responseTimeoutMs));
+        readAnswer(page, ref, this.config.browser.responseTimeoutMs));
     } finally {
       await this.pages.release(key, entry, false);
     }
@@ -178,7 +178,7 @@ export class BrowserZhihuClient implements ZhihuOperations {
           context.viewingReplies = false;
           const list = new CommentList({ questionId, answerId }, sort);
           try {
-            await list.open(page, this.config.responseTimeoutMs);
+            await list.open(page, this.config.browser.responseTimeoutMs);
           } catch (error) {
             return list.results.read(query, pageStop(error));
           }
@@ -229,7 +229,7 @@ export class BrowserZhihuClient implements ZhihuOperations {
       context.viewingReplies = false;
       const list = new CommentList(ref, "score");
       try {
-        await list.open(page, this.config.responseTimeoutMs);
+        await list.open(page, this.config.browser.responseTimeoutMs);
       } catch (error) {
         return this.empty(query, pageStop(error));
       }
@@ -244,7 +244,7 @@ export class BrowserZhihuClient implements ZhihuOperations {
     if (!list.results.end) {
       context.viewingReplies = true;
       try {
-        await list.load(page, this.config.responseTimeoutMs);
+        await list.load(page, this.config.browser.responseTimeoutMs);
         if (!list.results.end) stop = "pagination_unsupported";
       } catch (error) {
         stop = pageStop(error);
@@ -306,7 +306,7 @@ export class BrowserZhihuClient implements ZhihuOperations {
     const { list } = entry;
     if (!canContinue || page.isClosed() || entry.stop) return this.readCached(list.results, query, entry.stop);
     const result = await fillPage(list.results, query,
-      () => list.load(page, this.config.responseTimeoutMs), pageStop);
+      () => list.load(page, this.config.browser.responseTimeoutMs), pageStop);
     if (["login_required", "verification_required", "access_restricted", "rate_limited"].includes(result.page.stopReason)) {
       entry.stop = result.page.stopReason;
     }

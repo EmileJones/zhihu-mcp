@@ -1,6 +1,6 @@
 import { ZhihuError } from "../browser/page.js";
 import type { PageSession } from "../browser/session.js";
-import type { ZhihuConfig } from "../config.js";
+import type { AppConfig } from "../config/types.js";
 
 export type PageLease<Data> = {
   readonly id: Promise<string>;
@@ -28,7 +28,7 @@ export class PageCache<Key, Data> {
 
   constructor(
     private readonly browser: Pick<PageSession, "createPage" | "closePage">,
-    private readonly config: Pick<ZhihuConfig, "maxPages" | "pageIdleTtlMs">,
+    private readonly config: AppConfig["pageCache"],
   ) {}
 
   acquire(key: Key, create: true): Promise<PageLease<Data>>;
@@ -124,7 +124,7 @@ export class PageCache<Key, Data> {
       if (this.slots.get(key) === slot && slot.active === 0 && !slot.closing) {
         void this.closeSlot(key, slot).catch(() => this.dispatch());
       }
-    }, this.config.pageIdleTtlMs);
+    }, this.config.idleTtlMs);
     slot.timer.unref();
   }
 

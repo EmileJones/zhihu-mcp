@@ -3,7 +3,7 @@ import { createServer } from "node:http";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { BrowserSession } from "./browser/session.js";
-import { readConfig } from "./config.js";
+import { getConfig } from "./config/index.js";
 import { createMcpServer } from "./mcp/server.js";
 import { BrowserZhihuClient } from "./zhihu/browser-client.js";
 import { ZhihuMcpClient } from "./zhihu/mcp-client.js";
@@ -83,8 +83,8 @@ function reportError(context: string, error: unknown): void {
 }
 
 async function main(): Promise<void> {
-  const config = readConfig();
-  const browser = await BrowserSession.launch(config.storageStatePath, config.headed);
+  const config = getConfig();
+  const browser = await BrowserSession.launch(config.browser.storageStatePath, config.browser.headed);
   let zhihu: BrowserZhihuClient | undefined;
   let closing: Promise<void> | undefined;
   const close = () => {

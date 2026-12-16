@@ -11,7 +11,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { toBuffer } from "qrcode";
 import { test } from "node:test";
 import { BrowserSession } from "../dist/browser/session.js";
-import { readConfig } from "../dist/config.js";
+import { loadConfig } from "../dist/config/load.js";
 import { createQrCodeDisplay } from "../dist/login/qrcode.js";
 import { waitForZhihuLogin } from "../dist/login/session.js";
 import { createMcpServer } from "../dist/mcp/server.js";
@@ -300,7 +300,7 @@ test("MCP tools expire idle searches and read details after a document reload", 
       });
     });
     await browser.closePage(setupPageId);
-    zhihu = new BrowserZhihuClient(browser, readConfig({ ZHIHU_PAGE_IDLE_TTL_MS: "1800" }));
+    zhihu = new BrowserZhihuClient(browser, loadConfig({ ZHIHU_PAGE_IDLE_TTL_MS: "1800" }));
     server = createMcpServer([new ZhihuMcpClient(zhihu)]);
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
     await server.connect(serverTransport);

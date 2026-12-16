@@ -17,7 +17,7 @@ COPY --from=build /app/node_modules ./node_modules
 RUN ./node_modules/.bin/playwright install --with-deps --no-shell chromium \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=build /app/dist ./dist
-COPY package.json config.json ./
+COPY package.json ./
 RUN install -d -m 0700 -o node -g node "$ZHIHU_PROFILE"
 USER node
 

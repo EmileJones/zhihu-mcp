@@ -2,7 +2,7 @@
 
 让 MCP 客户端搜索知乎问题、阅读回答正文，并查看评论和楼中楼回复。服务通过 Playwright 驱动 Chromium，默认以无头模式运行，支持 `stdio` 和 Streamable HTTP。六个工具均为只读。
 
-[快速开始](#快速开始) · [Docker](#docker) · [工具列表](#工具列表) · [服务配置](#服务配置)
+[快速开始](#快速开始) · [Docker](#docker) · [工具列表](#工具列表) · [可选配置](#4-可选配置)
 
 ## 快速开始
 
@@ -29,34 +29,40 @@ npm run build
 
 保存登录快照后再启动 MCP 服务。登录失效时，重新运行登录命令并重启服务。
 
-### 3. 接入 MCP 客户端
+### 3. 启动 MCP 服务
 
-运行 `npm start` 启动服务，再将下面的配置加入支持 Streamable HTTP 和 `mcpServers` 格式的客户端。
+```bash
+npm start
+```
+
+默认服务地址为 `http://127.0.0.1:3000/mcp`，使用 Streamable HTTP。需要在 MCP 客户端里调用知乎工具时，可以在该客户端中添加这个地址。
+
+### 4. 可选配置
+
+需要自定义设置时，在项目根目录创建 `config.json`，只填写要调整的字段，然后重启服务。例如，将 HTTP 端口改为 `3100`：
 
 ```json
 {
-  "mcpServers": {
-    "zhihu": {
-      "url": "http://127.0.0.1:3000/mcp"
-    }
+  "server": {
+    "port": 3100
   }
 }
 ```
 
-重新加载客户端配置后，试着让它「搜索知乎上关于 AI 取代程序员的问题，并阅读第一条结果下默认排序的第一条回答」。
+也可以用 `ZHIHU_CONFIG` 指定其他 JSON 文件。服务启动时会读取并校验配置。修改后需要重启服务，登录命令会在下次运行时读取新配置。
 
-如果客户端使用 `stdio`，先在项目的 `config.json` 中将 `server.transport` 设为 `"stdio"`，然后由客户端启动进程。
+| 字段 | 默认值 | 用途 | 环境变量覆盖 |
+| --- | --- | --- | --- |
+| `server.transport` | `"http"` | `"http"` 启动 HTTP 服务，`"stdio"` 由客户端启动进程并通过标准输入输出通信 | `ZHIHU_TRANSPORT` |
+| `server.host` | `"127.0.0.1"` | HTTP 监听地址，Docker 镜像内设为 `0.0.0.0` | `ZHIHU_HTTP_HOST` |
+| `server.port` | `3000` | HTTP 监听端口，取值为 `1` 到 `65535` | `ZHIHU_HTTP_PORT` |
+| `browser.headed` | `false` | 设为 `true` 时显示服务使用的 Chromium 窗口 | `ZHIHU_HEADED`，`1` 有头，`0` 无头 |
+| `browser.profileDir` | `.zhihu-profile` | 服务、登录脚本和手动测试共用的登录快照目录，Docker 镜像内设为 `/var/lib/zhihu-mcp` | `ZHIHU_PROFILE` |
+| `login.timeoutMs` | `60000` | 登录页打开后等待登录的时长，单位为毫秒，取值为 `1` 到 `2147483647` | `ZHIHU_LOGIN_TIMEOUT_MS` |
+| `pageCache.maxPages` | `20` | 同时打开的页面上限，须为正整数。达到上限时回收最久未使用的空闲页，所有页面都在使用时新请求排队 | `ZHIHU_MAX_PAGES` |
+| `pageCache.idleTtlMs` | `300000` | 待续读页面空闲多久后关闭，单位为毫秒，取值为 `1` 到 `2147483647` | `ZHIHU_PAGE_IDLE_TTL_MS` |
 
-```json
-{
-  "mcpServers": {
-    "zhihu": {
-      "command": "node",
-      "args": ["/绝对路径/zhihu-search/dist/index.js"]
-    }
-  }
-}
-```
+配置优先级为 **环境变量 > JSON 文件 > 内置默认值**。JSON 中的相对快照路径以配置文件所在目录为基准。通过 `ZHIHU_CONFIG` 显式指定的文件需要存在。
 
 ## Docker
 
@@ -68,7 +74,7 @@ docker build -t zhihu-mcp .
 
 ### 2. 在容器中登录
 
-任选一种方式。登录成功后，容器会把快照保存到 `zhihu-mcp-profile` 数据卷并退出。两种方式都从知乎登录页打开后开始计时，默认等待 60 秒，可通过 `config.json` 的 `login.timeoutMs` 调整。
+任选一种方式。登录成功后，容器会把快照保存到 `zhihu-mcp-profile` 数据卷并退出。两种方式都从知乎登录页打开后开始计时，默认等待 60 秒。
 
 #### 方式 A：终端扫码
 
@@ -113,11 +119,17 @@ docker run -d --name zhihu-mcp --init --shm-size=512m \
   zhihu-mcp
 ```
 
-客户端连接地址仍为 `http://127.0.0.1:3000/mcp`。在 `config.json` 中保留 `server.transport: "http"` 即可通过映射的端口访问。
+Docker 宿主机上的默认服务地址为 `http://127.0.0.1:3000/mcp`。
 
 登录过期时，用第 2 步任一方式重新登录，再执行 `docker restart zhihu-mcp` 加载新快照。
 
 HTTP 入口适用于服务端客户端调用，带 `Origin` 的浏览器请求会被拒绝。服务本身没有鉴权，远程部署时请通过带鉴权的网关提供访问。
+
+### 4. 可选配置
+
+在项目根目录创建 `config.json`，可用字段及默认值见[本机配置说明](#4-可选配置)。从项目根目录执行 `docker run` 时，加入 `--mount "type=bind,source=$(pwd)/config.json,target=/app/config.json,readonly"`。设置 `login.timeoutMs` 时，将配置挂载到第 2 步的登录容器。设置 `server.port` 时，将第 3 步 `-p` 的容器端口改为同一个值。
+
+也可以通过 `docker run -e` 设置环境变量。镜像已设置 `ZHIHU_HTTP_HOST`、`ZHIHU_PROFILE` 和 `ZHIHU_HEADED`，如需调整这三项，通过 `-e` 覆盖镜像中的值。
 
 ## 工具列表
 
@@ -148,25 +160,6 @@ HTTP 入口适用于服务端客户端调用，带 `Origin` 的浏览器请求�
 }
 ```
 
-列表结果由 `items` 和 `page` 组成。`page` 包含 `offset`、`limit` 和 `hasMore`。`hasMore` 为 `true` 表示缓存中已有后续条目，`false` 表示已确认读到末尾，`null` 表示尚无法确认。服务会在一次调用里逐批补齐请求区间，并保留整批去重结果。遇到访问限制或加载停滞时，可能返回部分结果；较长的评论回复串也可能只返回首批可读取的回复。
+列表结果由 `items` 和 `page` 组成。`page` 包含 `offset`、`limit` 和 `hasMore`。`hasMore` 为 `true` 表示缓存中已有后续条目，`false` 表示已确认读到末尾，`null` 表示尚无法确认。服务会在一次调用里逐批补齐请求区间，并保留整批去重结果。已读完的列表可在结果缓存有效期内继续分页读取。遇到访问限制或加载停滞时，可能返回部分结果；较长的评论回复串也可能只返回首批可读取的回复。
 
 问题说明和正文为纯文本。图片在原位置显示为 `[图片]`，有替代文字时显示为 `[图片：替代文字]`。
-
-## 服务配置
-
-修改项目根目录的 [config.json](config.json)，然后重启 MCP 服务。也可设置 `ZHIHU_CONFIG` 指定其他 JSON 文件。配置字段可省略，服务会校验字段名、类型和取值。
-
-| 字段 | 默认值 | 用途 | 环境变量覆盖 |
-| --- | --- | --- | --- |
-| `server.transport` | `"http"` | 启动方式，可选 `"http"` 或 `"stdio"` | |
-| `server.host` | `"127.0.0.1"` | HTTP 监听地址，Docker 镜像默认使用 `0.0.0.0` | `ZHIHU_HTTP_HOST` |
-| `server.port` | `3000` | HTTP 监听端口，取值为 `1` 到 `65535` | `ZHIHU_HTTP_PORT` |
-| `browser.headed` | `false` | 设为 `true` 时显示服务使用的 Chromium 窗口 | `ZHIHU_HEADED`，`1` 有头，`0` 无头 |
-| `browser.profileDir` | `.zhihu-profile` | 服务、登录脚本和手动测试共用的快照目录 | `ZHIHU_PROFILE` |
-| `login.timeoutMs` | `60000` | 浏览器和扫码登录的总超时，单位为毫秒，取值为 `1` 到 `2147483647` | |
-| `pageCache.maxPages` | `20` | 同时打开的页面上限，须为正整数 | `ZHIHU_MAX_PAGES` |
-| `pageCache.idleTtlMs` | `300000` | 空闲页面保留时长，单位为毫秒，最大为 `2147483647` | `ZHIHU_PAGE_IDLE_TTL_MS` |
-
-配置优先级为 **环境变量 > JSON 文件 > 内置默认值**。JSON 中的相对快照路径以配置文件所在目录为基准。通过 `ZHIHU_CONFIG` 显式指定的文件需要存在。
-
-达到页面上限时，服务关闭最久未使用的空闲页。所有页面都在使用时，新请求排队。需要续读的页面默认空闲五分钟后关闭，已读完的列表可在结果缓存有效期内继续分页读取。

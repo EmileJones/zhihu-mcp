@@ -1,10 +1,10 @@
 import { existsSync } from "node:fs";
 import { zhihuOrigin } from "./browser/page.js";
 import { BrowserSession } from "./browser/session.js";
-import { readConfig } from "./config.js";
+import { getConfig } from "./config/index.js";
 
 async function main(): Promise<void> {
-  const { storageStatePath } = readConfig();
+  const { storageStatePath } = getConfig().browser;
   if (!existsSync(storageStatePath)) {
     throw new Error(`找不到登录快照 ${storageStatePath}。请先运行 npm run login。`);
   }

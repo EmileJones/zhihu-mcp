@@ -2,13 +2,14 @@ import { setTimeout as delay } from "node:timers/promises";
 import type { Page } from "playwright";
 import { checkPage, ZhihuError, zhihuOrigin } from "../browser/page.js";
 import { BrowserSession } from "../browser/session.js";
-import { readConfig } from "../config.js";
+import type { AppConfig } from "../config/types.js";
 import { createQrCodeDisplay } from "./qrcode.js";
 
 export type LoginMode = "ui" | "qrcode";
 
-export async function runLogin(mode: LoginMode): Promise<void> {
-  const { storageStatePath, loginTimeoutMs } = readConfig();
+export async function runLogin(mode: LoginMode, config: Pick<AppConfig, "browser" | "login">): Promise<void> {
+  const { storageStatePath } = config.browser;
+  const { timeoutMs: loginTimeoutMs } = config.login;
   const cancelled = new AbortController();
   const cancel = () => cancelled.abort();
   const timeoutError = new Error(

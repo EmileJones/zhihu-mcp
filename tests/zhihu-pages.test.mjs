@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ZhihuError } from "../dist/browser/page.js";
-import { readConfig } from "../dist/config.js";
+import { loadConfig } from "../dist/config/load.js";
 import { BrowserZhihuClient } from "../dist/zhihu/browser-client.js";
 
 function fakeBrowser({ beforeCreate, beforeVisit } = {}) {
@@ -44,7 +44,7 @@ function fakeBrowser({ beforeCreate, beforeVisit } = {}) {
 
 test("the client reuses cached pages and evicts the least recently used idle page", async () => {
   const browser = fakeBrowser();
-  const client = new BrowserZhihuClient(browser, readConfig({ ZHIHU_MAX_PAGES: "2" }));
+  const client = new BrowserZhihuClient(browser, loadConfig({ ZHIHU_MAX_PAGES: "2" }));
   try {
     await client.searchQuestions({ keyword: "python" });
     await client.listAnswers({ questionId: "123" });
@@ -71,7 +71,7 @@ test("the client queues new keys when busy and reserves only one page per key", 
       await release.promise;
     },
   });
-  const client = new BrowserZhihuClient(browser, readConfig({ ZHIHU_MAX_PAGES: "1" }));
+  const client = new BrowserZhihuClient(browser, loadConfig({ ZHIHU_MAX_PAGES: "1" }));
   const active = client.searchQuestions({ keyword: "python" });
   try {
     await started.promise;
@@ -96,7 +96,7 @@ test("the client frees the slot after a failed page creation", async () => {
       if (id === "1") throw new Error("Page creation failed");
     },
   });
-  const client = new BrowserZhihuClient(browser, readConfig({ ZHIHU_MAX_PAGES: "1" }));
+  const client = new BrowserZhihuClient(browser, loadConfig({ ZHIHU_MAX_PAGES: "1" }));
   try {
     const failed = client.searchQuestions({ keyword: "python" });
     const queued = client.listAnswers({ questionId: "123" });
@@ -117,7 +117,7 @@ test("closing the client rejects requests still waiting for a page", async () =>
       await release.promise;
     },
   });
-  const client = new BrowserZhihuClient(browser, readConfig({ ZHIHU_MAX_PAGES: "1" }));
+  const client = new BrowserZhihuClient(browser, loadConfig({ ZHIHU_MAX_PAGES: "1" }));
   const active = client.searchQuestions({ keyword: "python" });
   try {
     await started.promise;

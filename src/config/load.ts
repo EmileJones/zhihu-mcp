@@ -2,16 +2,18 @@ import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
+import type { AppConfig } from "./types.js";
 
-const defaultProfileDir = fileURLToPath(new URL("../.zhihu-profile", import.meta.url));
-const defaultConfigPath = fileURLToPath(new URL("../config.json", import.meta.url));
+const defaultProfileDir = fileURLToPath(new URL("../../.zhihu-profile", import.meta.url));
+const defaultConfigPath = fileURLToPath(new URL("../../config.json", import.meta.url));
 
 const maxPagesSchema = z.number().int().positive();
 const timerDurationSchema = z.number().int().positive().max(2_147_483_647);
 const portSchema = z.number().int().min(1).max(65535);
+const transportSchema = z.enum(["http", "stdio"]);
 const fileConfigSchema = z.strictObject({
   server: z.strictObject({
-    transport: z.enum(["http", "stdio"]).optional(),
+    transport: transportSchema.optional(),
     host: z.string().trim().min(1).optional(),
     port: portSchema.optional(),
   }).optional(),
@@ -50,13 +52,7 @@ function readConfigFile(path: string, optional: boolean) {
   return result.data;
 }
 
-export interface ZhihuConfig {
-  pageIdleTtlMs: number;
-  maxPages: number;
-  responseTimeoutMs: number;
-}
-
-export function readConfig(env: NodeJS.ProcessEnv = process.env) {
+export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
   const path = env.ZHIHU_CONFIG ? resolve(env.ZHIHU_CONFIG) : defaultConfigPath;
   const file = readConfigFile(path, !env.ZHIHU_CONFIG);
   const pageIdleTtlMs = Number(env.ZHIHU_PAGE_IDLE_TTL_MS ?? file.pageCache?.idleTtlMs ?? 300_000);
@@ -74,17 +70,27 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env) {
   if (!portSchema.safeParse(port).success) {
     throw new Error("ZHIHU_HTTP_PORT must be an integer between 1 and 65535");
   }
-  return {
-    loginTimeoutMs: file.login?.timeoutMs ?? 60_000,
-    server: {
-      transport: file.server?.transport ?? "http",
+  const transport = transportSchema.safeParse(env.ZHIHU_TRANSPORT ?? file.server?.transport ?? "http");
+  if (!transport.success) {
+    throw new Error('ZHIHU_TRANSPORT must be "http" or "stdio"');
+  }
+  const loginTimeoutMs = Number(env.ZHIHU_LOGIN_TIMEOUT_MS ?? file.login?.timeoutMs ?? 60_000);
+  if (!timerDurationSchema.safeParse(loginTimeoutMs).success) {
+    throw new Error("ZHIHU_LOGIN_TIMEOUT_MS must be an integer between 1 and 2147483647");
+  }
+  return Object.freeze({
+    server: Object.freeze({
+      transport: transport.data,
       host: env.ZHIHU_HTTP_HOST ?? file.server?.host ?? "127.0.0.1",
       port,
-    },
-    storageStatePath: join(profileDir, "storage-state.json"),
-    headed: env.ZHIHU_HEADED === undefined ? file.browser?.headed ?? false : env.ZHIHU_HEADED === "1",
-    pageIdleTtlMs,
-    maxPages,
-    responseTimeoutMs: 8_000,
-  };
+    }),
+    browser: Object.freeze({
+      profileDir,
+      storageStatePath: join(profileDir, "storage-state.json"),
+      headed: env.ZHIHU_HEADED === undefined ? file.browser?.headed ?? false : env.ZHIHU_HEADED === "1",
+      responseTimeoutMs: 8_000,
+    }),
+    login: Object.freeze({ timeoutMs: loginTimeoutMs }),
+    pageCache: Object.freeze({ idleTtlMs: pageIdleTtlMs, maxPages }),
+  });
 }

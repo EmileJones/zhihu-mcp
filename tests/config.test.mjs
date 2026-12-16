@@ -3,7 +3,8 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { readConfig } from "../dist/config.js";
+import { getConfig } from "../dist/config/index.js";
+import { loadConfig } from "../dist/config/load.js";
 
 test("a partial configuration uses defaults and accepts environment overrides", async t => {
   const directory = await mkdtemp(join(tmpdir(), "zhihu-config-"));
@@ -11,24 +12,31 @@ test("a partial configuration uses defaults and accepts environment overrides", 
   const path = join(directory, "config.json");
   await writeFile(path, JSON.stringify({ browser: { profileDir: "profile" }, pageCache: { idleTtlMs: 60_000 } }));
   const env = { ZHIHU_CONFIG: path };
-  assert.deepEqual(readConfig(env), {
-    loginTimeoutMs: 60_000,
+  assert.deepEqual(loadConfig(env), {
     server: { transport: "http", host: "127.0.0.1", port: 3000 },
-    storageStatePath: join(directory, "profile", "storage-state.json"),
-    headed: false,
-    pageIdleTtlMs: 60_000,
-    maxPages: 20,
-    responseTimeoutMs: 8_000,
+    browser: {
+      profileDir: join(directory, "profile"),
+      storageStatePath: join(directory, "profile", "storage-state.json"),
+      headed: false,
+      responseTimeoutMs: 8_000,
+    },
+    login: { timeoutMs: 60_000 },
+    pageCache: { idleTtlMs: 60_000, maxPages: 20 },
   });
-  assert.equal(readConfig({ ...env, ZHIHU_PAGE_IDLE_TTL_MS: "120000" }).pageIdleTtlMs, 120_000);
+  assert.equal(loadConfig({ ...env, ZHIHU_PAGE_IDLE_TTL_MS: "120000" }).pageCache.idleTtlMs, 120_000);
   await writeFile(path, JSON.stringify({
     server: { transport: "stdio", host: "0.0.0.0", port: 3001 },
     login: { timeoutMs: 90_000 },
   }));
-  const config = readConfig({ ...env, ZHIHU_HTTP_PORT: "3002" });
-  assert.equal(config.loginTimeoutMs, 90_000);
+  const config = loadConfig({ ...env, ZHIHU_HTTP_PORT: "3002" });
+  assert.equal(config.login.timeoutMs, 90_000);
   assert.deepEqual(config.server,
     { transport: "stdio", host: "0.0.0.0", port: 3002 });
+  const overridden = loadConfig({ ...env, ZHIHU_TRANSPORT: "http", ZHIHU_LOGIN_TIMEOUT_MS: "30000" });
+  assert.equal(overridden.server.transport, "http");
+  assert.equal(overridden.login.timeoutMs, 30_000);
+  assert.throws(() => loadConfig({ ...env, ZHIHU_TRANSPORT: "ssh" }), /ZHIHU_TRANSPORT/);
+  assert.throws(() => loadConfig({ ...env, ZHIHU_LOGIN_TIMEOUT_MS: "0" }), /ZHIHU_LOGIN_TIMEOUT_MS/);
 });
 
 test("invalid and missing explicitly selected configuration files fail with context", async t => {
@@ -36,17 +44,41 @@ test("invalid and missing explicitly selected configuration files fail with cont
   t.after(() => rm(directory, { recursive: true, force: true }));
   const path = join(directory, "config.json");
   const env = { ZHIHU_CONFIG: path };
-  assert.throws(() => readConfig(env), /无法读取配置文件.*config\.json/);
+  assert.throws(() => loadConfig(env), /无法读取配置文件.*config\.json/);
   await writeFile(path, "{");
-  assert.throws(() => readConfig(env), /合法的 JSON/);
+  assert.throws(() => loadConfig(env), /合法的 JSON/);
   await writeFile(path, JSON.stringify({ pageCache: { idleTtlMs: 0 } }));
-  assert.throws(() => readConfig(env), /pageCache\.idleTtlMs/);
+  assert.throws(() => loadConfig(env), /pageCache\.idleTtlMs/);
   await writeFile(path, JSON.stringify({ pageCache: { maxPage: 5 } }));
-  assert.throws(() => readConfig(env), /maxPage/);
+  assert.throws(() => loadConfig(env), /maxPage/);
   await writeFile(path, JSON.stringify({ server: { transport: "ssh" } }));
-  assert.throws(() => readConfig(env), /server\.transport/);
+  assert.throws(() => loadConfig(env), /server\.transport/);
   for (const timeoutMs of [0, -1, 1.5, "60000", 2_147_483_648]) {
     await writeFile(path, JSON.stringify({ login: { timeoutMs } }));
-    assert.throws(() => readConfig(env), /login\.timeoutMs/);
+    assert.throws(() => loadConfig(env), /login\.timeoutMs/);
   }
+});
+
+test("the process reuses its frozen startup configuration", async t => {
+  const directory = await mkdtemp(join(tmpdir(), "zhihu-config-"));
+  const previousPath = process.env.ZHIHU_CONFIG;
+  const previousPort = process.env.ZHIHU_HTTP_PORT;
+  t.after(async () => {
+    if (previousPath === undefined) delete process.env.ZHIHU_CONFIG;
+    else process.env.ZHIHU_CONFIG = previousPath;
+    if (previousPort === undefined) delete process.env.ZHIHU_HTTP_PORT;
+    else process.env.ZHIHU_HTTP_PORT = previousPort;
+    await rm(directory, { recursive: true, force: true });
+  });
+  const path = join(directory, "config.json");
+  await writeFile(path, "{}");
+  process.env.ZHIHU_CONFIG = path;
+  process.env.ZHIHU_HTTP_PORT = "3100";
+  const config = getConfig();
+  await rm(path);
+  process.env.ZHIHU_HTTP_PORT = "3200";
+  assert.strictEqual(getConfig(), config);
+  assert.equal(config.server.port, 3100);
+  assert.ok(Object.isFrozen(config));
+  for (const section of Object.values(config)) assert.ok(Object.isFrozen(section));
 });
