@@ -1,3 +1,4 @@
+import { checkDeadline, remainingTime, requestTimeout } from "../browser/deadline.js";
 import { ZhihuError } from "../browser/page.js";
 import type { PageSession } from "../browser/session.js";
 import type { AppConfig } from "../config/types.js";
@@ -16,6 +17,8 @@ type Slot<Data> = PageLease<Data> & {
 type Request<Key, Data> = {
   key: Key;
   create: boolean;
+  deadlineMs?: number;
+  timer?: ReturnType<typeof setTimeout>;
   resolve: (page?: PageLease<Data>) => void;
   reject: (error: unknown) => void;
 };
@@ -31,12 +34,23 @@ export class PageCache<Key, Data> {
     private readonly config: AppConfig["pageCache"],
   ) {}
 
-  acquire(key: Key, create: true): Promise<PageLease<Data>>;
-  acquire(key: Key, create: boolean): Promise<PageLease<Data> | undefined>;
-  acquire(key: Key, create: boolean): Promise<PageLease<Data> | undefined> {
-    this.checkOpen();
+  acquire(key: Key, create: true, timeoutSeconds?: number): Promise<PageLease<Data>>;
+  acquire(key: Key, create: boolean, timeoutSeconds?: number): Promise<PageLease<Data> | undefined>;
+  acquire(key: Key, create: boolean, timeoutSeconds?: number): Promise<PageLease<Data> | undefined> {
+    const deadlineMs = timeoutSeconds === undefined ? undefined : performance.now() + timeoutSeconds * 1_000;
     return new Promise((resolve, reject) => {
-      this.waiting.add({ key, create, resolve, reject });
+      this.checkOpen();
+      const request: Request<Key, Data> = { key, create, deadlineMs, resolve, reject };
+      if (deadlineMs !== undefined) {
+        checkDeadline(deadlineMs);
+        request.timer = setTimeout(() => {
+          if (this.remove(request)) {
+            reject(requestTimeout());
+            this.dispatch();
+          }
+        }, remainingTime(deadlineMs));
+      }
+      this.waiting.add(request);
       this.dispatch();
     });
   }
@@ -63,9 +77,9 @@ export class PageCache<Key, Data> {
   close(): Promise<void> {
     this.closing ??= Promise.resolve().then(async () => {
       for (const request of this.waiting) {
+        this.remove(request);
         request.reject(new ZhihuError("browser_unavailable", "Zhihu client is closing"));
       }
-      this.waiting.clear();
       await Promise.allSettled([...this.slots].map(([key, slot]) => slot.closing ?? this.closeSlot(key, slot)));
       this.slots.clear();
       this.idle.clear();
@@ -76,6 +90,11 @@ export class PageCache<Key, Data> {
   private dispatch(): void {
     if (this.closing) return;
     for (const request of this.waiting) {
+      if (request.deadlineMs !== undefined && request.deadlineMs <= performance.now()) {
+        this.remove(request);
+        request.reject(requestTimeout());
+        continue;
+      }
       let slot = this.slots.get(request.key);
       if (slot?.closing) return;
       if (slot && slot.active === 0 && !this.idle.has(request.key)) {
@@ -88,7 +107,7 @@ export class PageCache<Key, Data> {
           const oldest = this.idle.entries().next().value;
           if (oldest) {
             void this.closeSlot(...oldest).catch(error => {
-              if (this.waiting.delete(request)) request.reject(error);
+              if (this.remove(request)) request.reject(error);
               this.dispatch();
             });
           }
@@ -101,9 +120,14 @@ export class PageCache<Key, Data> {
         clearTimeout(slot.timer);
         slot.active++;
       }
-      this.waiting.delete(request);
+      this.remove(request);
       request.resolve(slot);
     }
+  }
+
+  private remove(request: Request<Key, Data>): boolean {
+    clearTimeout(request.timer);
+    return this.waiting.delete(request);
   }
 
   private createSlot(key: Key): Slot<Data> {

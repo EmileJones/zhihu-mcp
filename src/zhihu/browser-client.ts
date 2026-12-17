@@ -1,4 +1,6 @@
 import type { Page } from "playwright";
+import { beforeDeadline, checkDeadline } from "../browser/deadline.js";
+import { ZhihuError } from "../browser/page.js";
 import type { PageSession, PageState } from "../browser/session.js";
 import type { AppConfig } from "../config/types.js";
 import { getAnswerInput, listAnswersInput, type AnswerSummary, type GetAnswerInput, type ListAnswersInput } from "./entity/answer.js";
@@ -11,7 +13,7 @@ import { CommentList } from "./operations/comment-list.js";
 import { readQuestion } from "./operations/question-detail.js";
 import { QuestionSearch } from "./operations/question-search.js";
 import { ReplyList } from "./operations/reply-list.js";
-import { PageCache, type PageLease } from "./page-cache.js";
+import { PageCache } from "./page-cache.js";
 import type { ZhihuOperations } from "./operations.js";
 import { type Collection, fillPage } from "./utils/pagination.js";
 
@@ -33,6 +35,7 @@ type PageData = {
   answers?: ListEntry<AnswerList>;
   comments?: CommentState;
 };
+type PageTask<Result> = (page: Page, state: PageState, data: Partial<PageData>, deadlineMs: number) => Promise<Result>;
 
 class CompletedLists<Item> {
   private readonly entries = new Map<string, { results: Collection<Item>; expiresAt: number }>();
@@ -83,33 +86,21 @@ export class BrowserZhihuClient implements ZhihuOperations {
     this.pages.checkOpen();
     const cached = this.completedSearches.read(key, query);
     if (cached) return cached;
-    const entry = await this.pages.acquire(key, query.offset === 0);
-    if (!entry) return this.completedSearches.read(key, query) ?? this.empty(query, "offset_not_loaded");
-    try {
-      const search = entry.data.search ??= new QuestionSearch(keyword);
-      return await this.browser.withPage(await this.pageId(entry), async (page, state) => {
-        const result = await search.read(page, state, query, this.config.browser.responseTimeoutMs);
-        if (search.results.end) {
-          this.completedSearches.remember(key, search.results);
-          entry.data.finished = true;
-        }
-        return result;
-      });
-    } finally {
-      await this.pages.release(key, entry, !entry.data.finished);
-    }
+    return this.runPage(key, query.offset === 0, async (page, state, data, deadlineMs) => {
+      const search = data.search ??= new QuestionSearch(keyword);
+      const result = await search.read(page, state, query, this.config.browser.responseTimeoutMs);
+      checkDeadline(deadlineMs);
+      if (search.results.end) {
+        this.completedSearches.remember(key, search.results);
+        data.finished = true;
+      }
+      return result;
+    }, () => this.completedSearches.read(key, query) ?? this.empty(query, "offset_not_loaded"));
   }
 
   async getQuestion(questionId: string) {
     const validated = zhihuId.parse(questionId);
-    const key = Symbol();
-    const entry = await this.pages.acquire(key, true);
-    try {
-      return await this.browser.withPage(await this.pageId(entry), page =>
-        readQuestion(page, validated, this.config.browser.responseTimeoutMs));
-    } finally {
-      await this.pages.release(key, entry, false);
-    }
+    return this.runPage(Symbol(), true, page => readQuestion(page, validated, this.config.browser.responseTimeoutMs));
   }
 
   async listAnswers(input: ListAnswersInput): Promise<PageResult<AnswerSummary>> {
@@ -118,44 +109,32 @@ export class BrowserZhihuClient implements ZhihuOperations {
     this.pages.checkOpen();
     const cached = this.completedAnswers.read(key, query);
     if (cached) return cached;
-    const entry = await this.pages.acquire(key, query.offset === 0);
-    if (!entry) return this.completedAnswers.read(key, query) ?? this.empty(query, "offset_not_loaded");
-    try {
-      return await this.browser.withPage(await this.pageId(entry), async (page, state) => {
-        let answers = entry.data.answers;
-        if (!answers) {
-          if (query.offset !== 0) return this.empty<AnswerSummary>(query, "offset_not_loaded");
-          const list = new AnswerList(questionId, sort);
-          try {
-            await list.open(page, this.config.browser.responseTimeoutMs);
-          } catch (error) {
-            return list.results.read(query, pageStop(error));
-          }
-          answers = { list, revision: state.revision };
-          entry.data.answers = answers;
+    return this.runPage(key, query.offset === 0, async (page, state, data, deadlineMs) => {
+      let answers = data.answers;
+      if (!answers) {
+        if (query.offset !== 0) return this.empty<AnswerSummary>(query, "offset_not_loaded");
+        const list = new AnswerList(questionId, sort);
+        try {
+          await list.open(page, this.config.browser.responseTimeoutMs);
+        } catch (error) {
+          return list.results.read(query, pageStop(error));
         }
-        const result = await this.readList(answers, query, page, answers.revision === state.revision);
-        if (answers.list.results.end) {
-          this.completedAnswers.remember(key, answers.list.results);
-          entry.data.finished = true;
-        }
-        return result;
-      });
-    } finally {
-      await this.pages.release(key, entry, !entry.data.finished);
-    }
+        answers = { list, revision: state.revision };
+        data.answers = answers;
+      }
+      const result = await this.readList(answers, query, page, answers.revision === state.revision);
+      checkDeadline(deadlineMs);
+      if (answers.list.results.end) {
+        this.completedAnswers.remember(key, answers.list.results);
+        data.finished = true;
+      }
+      return result;
+    }, () => this.completedAnswers.read(key, query) ?? this.empty(query, "offset_not_loaded"));
   }
 
   async getAnswer(input: GetAnswerInput) {
     const ref = getAnswerInput.parse(input);
-    const key = Symbol();
-    const entry = await this.pages.acquire(key, true);
-    try {
-      return await this.browser.withPage(await this.pageId(entry), page =>
-        readAnswer(page, ref, this.config.browser.responseTimeoutMs));
-    } finally {
-      await this.pages.release(key, entry, false);
-    }
+    return this.runPage(Symbol(), true, page => readAnswer(page, ref, this.config.browser.responseTimeoutMs));
   }
 
   async listComments(input: ListCommentsInput): Promise<PageResult<RootComment>> {
@@ -165,35 +144,30 @@ export class BrowserZhihuClient implements ZhihuOperations {
     this.pages.checkOpen();
     const cached = this.completedComments.read(resultKey, query);
     if (cached) return cached;
-    const entry = await this.pages.acquire(key, query.offset === 0);
-    if (!entry) return this.completedComments.read(resultKey, query) ?? this.empty(query, "offset_not_loaded");
-    try {
-      return await this.browser.withPage(await this.pageId(entry), async (page, state) => {
-        const context: CommentState = entry.data.comments ??= { lists: new Map(), replies: new Map() };
-        let comments = context.lists.get(sort);
-        if (!comments) {
-          if (query.offset !== 0) return this.empty<RootComment>(query, "offset_not_loaded");
-          entry.data.finished = false;
-          context.active = undefined;
-          context.viewingReplies = false;
-          const list = new CommentList({ questionId, answerId }, sort);
-          try {
-            await list.open(page, this.config.browser.responseTimeoutMs);
-          } catch (error) {
-            return list.results.read(query, pageStop(error));
-          }
-          comments = { list, revision: state.revision };
-          context.lists.set(sort, comments);
-          context.active = comments;
+    return this.runPage(key, query.offset === 0, async (page, state, data, deadlineMs) => {
+      const context: CommentState = data.comments ??= { lists: new Map(), replies: new Map() };
+      let comments = context.lists.get(sort);
+      if (!comments) {
+        if (query.offset !== 0) return this.empty<RootComment>(query, "offset_not_loaded");
+        data.finished = false;
+        context.active = undefined;
+        context.viewingReplies = false;
+        const list = new CommentList({ questionId, answerId }, sort);
+        try {
+          await list.open(page, this.config.browser.responseTimeoutMs);
+        } catch (error) {
+          return list.results.read(query, pageStop(error));
         }
-        const canContinue = context.active === comments && comments.revision === state.revision && !context.viewingReplies;
-        const result = await this.readList(comments, query, page, canContinue);
-        entry.data.finished = this.cacheCompletedComments(key, context);
-        return result;
-      });
-    } finally {
-      await this.pages.release(key, entry, !entry.data.finished);
-    }
+        comments = { list, revision: state.revision };
+        context.lists.set(sort, comments);
+        context.active = comments;
+      }
+      const canContinue = context.active === comments && comments.revision === state.revision && !context.viewingReplies;
+      const result = await this.readList(comments, query, page, canContinue);
+      checkDeadline(deadlineMs);
+      data.finished = this.cacheCompletedComments(key, context);
+      return result;
+    }, () => this.completedComments.read(resultKey, query) ?? this.empty(query, "offset_not_loaded"));
   }
 
   async listCommentReplies(input: ListRepliesInput): Promise<PageResult<CommentReply>> {
@@ -203,18 +177,13 @@ export class BrowserZhihuClient implements ZhihuOperations {
     this.pages.checkOpen();
     const completed = this.completedReplies.read(resultKey, query);
     if (completed) return completed;
-    const entry = await this.pages.acquire(key, query.offset === 0);
-    if (!entry) return this.completedReplies.read(resultKey, query) ?? this.empty(query, "offset_not_loaded");
-    try {
-      return await this.browser.withPage(await this.pageId(entry), async (page, state) => {
-        const context: CommentState = entry.data.comments ??= { lists: new Map(), replies: new Map() };
-        const result = await this.readReplies(context, page, state, { questionId, answerId }, rootCommentId, query);
-        entry.data.finished = this.cacheCompletedComments(key, context);
-        return result;
-      });
-    } finally {
-      await this.pages.release(key, entry, !entry.data.finished);
-    }
+    return this.runPage(key, query.offset === 0, async (page, state, data, deadlineMs) => {
+      const context: CommentState = data.comments ??= { lists: new Map(), replies: new Map() };
+      const result = await this.readReplies(context, page, state, { questionId, answerId }, rootCommentId, query);
+      checkDeadline(deadlineMs);
+      data.finished = this.cacheCompletedComments(key, context);
+      return result;
+    }, () => this.completedReplies.read(resultKey, query) ?? this.empty(query, "offset_not_loaded"));
   }
 
   private async readReplies(
@@ -264,10 +233,35 @@ export class BrowserZhihuClient implements ZhihuOperations {
     this.completedReplies.clear();
   }
 
-  private async pageId(entry: PageLease<PageData>): Promise<string> {
-    const id = await entry.id;
-    this.pages.checkOpen();
-    return id;
+  private async runPage<Result>(
+    key: PageKey, create: boolean, task: PageTask<Result>, onMissing?: () => Result,
+  ): Promise<Result> {
+    const timeoutSeconds = this.config.pageCache.taskTimeoutSeconds;
+    const deadlineMs = performance.now() + timeoutSeconds * 1_000;
+    const entry = await this.pages.acquire(key, create, timeoutSeconds);
+    if (!entry) {
+      checkDeadline(deadlineMs);
+      if (onMissing) return onMissing();
+      throw new ZhihuError("browser_unavailable", "The work page was unavailable");
+    }
+    let pageReady = false;
+    let timedOut = false;
+    try {
+      const id = await beforeDeadline(entry.id, deadlineMs);
+      this.pages.checkOpen();
+      checkDeadline(deadlineMs);
+      pageReady = true;
+      const remainingSeconds = (deadlineMs - performance.now()) / 1_000;
+      return await this.browser.withPage(id, (page, state) => task(page, state, entry.data, deadlineMs), remainingSeconds);
+    } catch (error) {
+      timedOut = error instanceof ZhihuError && error.code === "request_timeout";
+      throw error;
+    } finally {
+      const keep = pageReady && typeof key === "string" && !entry.data.finished;
+      const release = this.pages.release(key, entry, keep);
+      if (timedOut) void release.catch(() => undefined);
+      else await beforeDeadline(release, deadlineMs);
+    }
   }
 
   private cacheCompletedComments(key: string, context: CommentState): boolean {

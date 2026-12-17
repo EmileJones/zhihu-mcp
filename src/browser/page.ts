@@ -7,7 +7,7 @@ export type AccessCode =
 
 export class ZhihuError extends Error {
   constructor(
-    readonly code: AccessCode | "browser_unavailable" | "unexpected_response" | "stalled",
+    readonly code: AccessCode | "browser_unavailable" | "unexpected_response" | "stalled" | "request_timeout",
     message: string,
   ) {
     super(message);

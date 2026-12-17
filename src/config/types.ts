@@ -17,5 +17,6 @@ export interface AppConfig {
   readonly pageCache: {
     readonly idleTtlMs: number;
     readonly maxPages: number;
+    readonly taskTimeoutSeconds: number;
   };
 }

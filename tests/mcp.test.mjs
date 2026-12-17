@@ -4,8 +4,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { z } from "zod";
 import { ZhihuError } from "../dist/browser/page.js";
+import { loadConfig } from "../dist/config/load.js";
 import { createMcpServer } from "../dist/mcp/server.js";
 import { defineTool } from "../dist/mcp/tool.js";
+import { BrowserZhihuClient } from "../dist/zhihu/browser-client.js";
 import { ZhihuMcpClient } from "../dist/zhihu/mcp-client.js";
 import { viewImageTool } from "../dist/zhihu/operations/view-image.js";
 
@@ -74,6 +76,42 @@ test("MCP lists schemas, validates IDs and dispatches tools from different provi
     await client.close();
     await server.close();
   }
+});
+
+test("MCP returns request_timeout while the browser is still creating the page", { timeout: 5_000 }, async () => {
+  const creation = Promise.withResolvers();
+  const calls = [];
+  const browser = {
+    async createPage() {
+      calls.push("creating");
+      await creation.promise;
+      return "work-page";
+    },
+    async withPage() {
+      calls.push("ran");
+    },
+    async closePage() {
+      calls.push("closed");
+    },
+  };
+  const operations = new BrowserZhihuClient(browser, loadConfig({ ZHIHU_BROWSER_TASK_TIMEOUT_SECONDS: "0.05" }));
+  const server = createMcpServer([new ZhihuMcpClient(operations)]);
+  const client = new Client({ name: "test", version: "1" });
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  try {
+    await server.connect(serverTransport);
+    await client.connect(clientTransport);
+    const result = await client.callTool({ name: "zhihu_get_question", arguments: { questionId: "123" } });
+    assert.equal(result.isError, true);
+    assert.equal(JSON.parse(result.content[0].text).code, "request_timeout");
+    assert.deepEqual(calls, ["creating"]);
+  } finally {
+    creation.resolve();
+    await operations.close();
+    await client.close();
+    await server.close();
+  }
+  assert.deepEqual(calls, ["creating", "closed"]);
 });
 
 test("MCP returns one image block or one error for a single image URL", async t => {

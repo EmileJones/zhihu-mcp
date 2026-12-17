@@ -121,6 +121,117 @@ test("a fresh context restores login and queues operations independently for eac
   }
 });
 
+test("page deadlines remove queued operations and reject running operations before close completes", {
+  skip: process.env.ZHIHU_TEST_BROWSER !== "1",
+  timeout: 20_000,
+}, async () => {
+  const session = await BrowserSession.launch(undefined, false);
+  const releaseActive = Promise.withResolvers();
+  const releaseClose = Promise.withResolvers();
+  try {
+    const closed = Promise.withResolvers();
+    const pageId = await session.createPage(closed.resolve);
+    const otherId = await session.createPage();
+    const first = session.withPage(pageId, () => releaseActive.promise);
+    await assert.rejects(session.withPage(pageId, () => assert.fail("expired operation ran"),
+      0.05), { code: "request_timeout" });
+    releaseActive.resolve("first result");
+    assert.equal(await first, "first result");
+    assert.equal(await session.withPage(pageId, page => page.isClosed()), false);
+
+    const closeStarted = Promise.withResolvers();
+    const active = session.withPage(pageId, async page => {
+      const close = page.close.bind(page);
+      page.close = async () => {
+        closeStarted.resolve();
+        await releaseClose.promise;
+        return close();
+      };
+      await page.locator("#never-present").waitFor();
+    }, 0.15);
+    const queued = session.withPage(pageId, () => assert.fail("ran on a timed-out page"));
+    const queuedRejected = assert.rejects(queued, { code: "browser_unavailable" });
+    await assert.rejects(active, { code: "request_timeout" });
+    await closeStarted.promise;
+    await queuedRejected;
+    assert.equal(await session.withPage(otherId, page => page.title()), "");
+    const closing = session.closePage(pageId);
+    releaseClose.resolve();
+    await closing;
+    await closed.promise;
+    await assert.rejects(session.withPage(pageId, () => assert.fail("closed page was exposed")),
+      { code: "browser_unavailable" });
+  } finally {
+    releaseActive.resolve();
+    releaseClose.resolve();
+    await session.close();
+  }
+});
+
+test("MCP reports a running browser task timeout before releasing the page slot", {
+  skip: process.env.ZHIHU_TEST_BROWSER !== "1",
+  timeout: 20_000,
+}, async () => {
+  const session = await BrowserSession.launch(undefined, false);
+  const releaseClose = Promise.withResolvers();
+  const closeStarted = Promise.withResolvers();
+  const navigated = Promise.withResolvers();
+  const calls = [];
+  const browser = {
+    async createPage(onClose) {
+      const pageId = await session.createPage(onClose);
+      calls.push("created");
+      if (calls.length > 1) {
+        await session.withPage(pageId, page => page.route(`${origin}/**`, route => route.fulfill({ status: 429 })));
+        return pageId;
+      }
+      await session.withPage(pageId, async page => {
+        const close = page.close.bind(page);
+        page.close = async () => {
+          closeStarted.resolve();
+          await releaseClose.promise;
+          return close();
+        };
+        await page.route(`${origin}/**`, () => {
+          navigated.resolve();
+        });
+      });
+      return pageId;
+    },
+    withPage: session.withPage.bind(session),
+    closePage: session.closePage.bind(session),
+  };
+  const operations = new BrowserZhihuClient(browser,
+    loadConfig({ ZHIHU_MAX_PAGES: "1", ZHIHU_BROWSER_TASK_TIMEOUT_SECONDS: "1" }));
+  const server = createMcpServer([new ZhihuMcpClient(operations)]);
+  const client = new Client({ name: "test", version: "1" });
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  try {
+    await server.connect(serverTransport);
+    await client.connect(clientTransport);
+    const expired = client.callTool({ name: "zhihu_get_question", arguments: { questionId } });
+    const result = await expired;
+    assert.equal(result.isError, true);
+    assert.equal(JSON.parse(result.content[0].text).code, "request_timeout");
+    await navigated.promise;
+    await closeStarted.promise;
+
+    const next = operations.searchQuestions({ keyword: "python" });
+    await assert.rejects(next, { code: "request_timeout" });
+    assert.deepEqual(calls, ["created"]);
+
+    releaseClose.resolve();
+    await assert.rejects(operations.getQuestion(questionId), { code: "rate_limited" });
+    assert.deepEqual(calls, ["created", "created"]);
+  } finally {
+    releaseClose.resolve();
+    await operations.close();
+    await client.close();
+    await server.close();
+    await session.close();
+  }
+});
+
 test("login detection waits for a session cookie and a normal Zhihu page", {
   skip: process.env.ZHIHU_TEST_BROWSER !== "1",
   timeout: 20_000,

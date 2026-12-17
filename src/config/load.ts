@@ -9,6 +9,7 @@ const defaultConfigPath = fileURLToPath(new URL("../../config.json", import.meta
 
 const maxPagesSchema = z.number().int().positive();
 const timerDurationSchema = z.number().int().positive().max(2_147_483_647);
+const taskTimeoutSecondsSchema = z.number().min(0.001).max(2_147_483.647);
 const portSchema = z.number().int().min(1).max(65535);
 const transportSchema = z.enum(["http", "stdio"]);
 const apiKeySchema = z.string().regex(/^[A-Za-z0-9._~+/-]+=*$/, "must be a non-empty Bearer token");
@@ -29,6 +30,7 @@ const fileConfigSchema = z.strictObject({
   pageCache: z.strictObject({
     maxPages: maxPagesSchema.optional(),
     idleTtlMs: timerDurationSchema.optional(),
+    taskTimeoutSeconds: taskTimeoutSecondsSchema.optional(),
   }).optional(),
 });
 
@@ -65,6 +67,10 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
   if (!maxPagesSchema.safeParse(maxPages).success) {
     throw new Error("ZHIHU_MAX_PAGES must be a positive integer");
   }
+  const taskTimeoutSeconds = Number(env.ZHIHU_BROWSER_TASK_TIMEOUT_SECONDS ?? file.pageCache?.taskTimeoutSeconds ?? 60);
+  if (!taskTimeoutSecondsSchema.safeParse(taskTimeoutSeconds).success) {
+    throw new Error("ZHIHU_BROWSER_TASK_TIMEOUT_SECONDS must be between 0.001 and 2147483.647 seconds");
+  }
   const configuredProfile = file.browser?.profileDir;
   const profileDir = env.ZHIHU_PROFILE ? resolve(env.ZHIHU_PROFILE)
     : configuredProfile ? resolve(dirname(path), configuredProfile) : defaultProfileDir;
@@ -98,6 +104,6 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
       responseTimeoutMs: 8_000,
     }),
     login: Object.freeze({ timeoutMs: loginTimeoutMs }),
-    pageCache: Object.freeze({ idleTtlMs: pageIdleTtlMs, maxPages }),
+    pageCache: Object.freeze({ idleTtlMs: pageIdleTtlMs, maxPages, taskTimeoutSeconds }),
   });
 }

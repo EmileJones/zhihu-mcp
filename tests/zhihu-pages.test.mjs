@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { ZhihuError } from "../dist/browser/page.js";
 import { loadConfig } from "../dist/config/load.js";
 import { BrowserZhihuClient } from "../dist/zhihu/browser-client.js";
+import { PageCache } from "../dist/zhihu/page-cache.js";
 
 function fakeBrowser({ beforeCreate, beforeVisit } = {}) {
   const pages = new Map();
@@ -131,6 +133,47 @@ test("closing the client rejects requests still waiting for a page", async () =>
     assert.deepEqual(browser.closed, ["1"]);
   } finally {
     release.resolve();
+    await client.close();
+  }
+});
+
+test("expired page capacity requests are removed before the current lease is released", async () => {
+  const browser = fakeBrowser();
+  const cache = new PageCache(browser, loadConfig({ ZHIHU_MAX_PAGES: "1" }).pageCache);
+  try {
+    const active = await cache.acquire("active", true);
+    assert.equal(await active.id, "1");
+    const expired = cache.acquire("expired", true, 0.03);
+    const next = cache.acquire("next", true);
+    await assert.rejects(expired, { code: "request_timeout" });
+    assert.deepEqual(browser.closed, []);
+    await cache.release("active", active, false);
+    assert.equal(await (await next).id, "2");
+  } finally {
+    await cache.close();
+  }
+});
+
+test("the client passes only the remaining seconds to page execution after creation", async () => {
+  const browser = fakeBrowser({ beforeCreate: () => delay(50) });
+  let budget;
+  const originalWithPage = browser.withPage;
+  browser.withPage = function (id, task, timeoutSeconds) {
+    budget = { timeoutSeconds, passedAt: performance.now() };
+    return originalWithPage.call(this, id, task);
+  };
+  const config = loadConfig({ ZHIHU_BROWSER_TASK_TIMEOUT_SECONDS: "60" });
+  const client = new BrowserZhihuClient(browser, config);
+  const start = performance.now();
+  const task = client.searchQuestions({ keyword: "python" });
+  const afterSubmission = performance.now();
+  try {
+    await task;
+    assert.ok(budget.timeoutSeconds < 60);
+    const deadlineMs = budget.passedAt + budget.timeoutSeconds * 1_000;
+    assert.ok(deadlineMs >= start + 60_000);
+    assert.ok(deadlineMs <= afterSubmission + 60_010);
+  } finally {
     await client.close();
   }
 });
