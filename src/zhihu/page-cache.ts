@@ -134,7 +134,7 @@ export class PageCache<Key, Data> {
     const slot: Slot<Data> = {
       active: 0,
       data: {},
-      id: Promise.resolve().then(() => this.browser.createPage(() => this.forget(key, slot))).catch(error => {
+      id: Promise.resolve().then(() => this.browser.createPage(() => this.forget(key, slot), { blockMedia: true })).catch(error => {
         this.forget(key, slot);
         throw error;
       }),

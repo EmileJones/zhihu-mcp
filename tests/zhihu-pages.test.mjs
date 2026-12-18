@@ -16,7 +16,8 @@ function fakeBrowser({ beforeCreate, beforeVisit } = {}) {
     visited,
     closed,
     get peak() { return peak; },
-    async createPage(onClose) {
+    async createPage(onClose, options) {
+      assert.equal(options?.blockMedia, true);
       const id = String(++nextId);
       await beforeCreate?.(id);
       pages.set(id, onClose);

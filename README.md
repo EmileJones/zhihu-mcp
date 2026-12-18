@@ -202,4 +202,6 @@ HTTP 入口适用于服务端客户端调用，带 `Origin` 的浏览器请求�
 
 图片链接用 `[{ "index": 1, "url": "https://picx.zhimg.com/..." }]` 表示。`index` 对应文本中的编号，无法取得可用地址时 `url` 为 `null`，无图时返回 `[]`。回答及评论正文使用 `images`，问题补充说明使用 `detailImages`，搜索标题使用 `titleImages`，搜索和回答列表的摘要使用 `excerptImages`。查看回答详情时，正文和 `images` 一起返回。
 
+MCP 工作页会拦截浏览器识别为图片或媒体的请求，以减少内存占用。正文中的图片地址照常返回。登录页可以加载二维码。
+
 将需要查看的图片地址作为 `url` 传给 `zhihu_view_image`。工具只接受 HTTPS 知乎图片 CDN 地址，支持 JPEG、PNG、GIF 和 WebP，单张图最多 2 MiB，下载超时为 10 秒。成功时 `content` 只有一个 `image` 块。失败时返回 `isError: true` 和一条带错误码的文本。

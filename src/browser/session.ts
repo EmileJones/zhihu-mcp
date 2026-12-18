@@ -5,9 +5,11 @@ import { checkDeadline, remainingTime, requestTimeout } from "./deadline.js";
 import { ZhihuError } from "./page.js";
 import { loadStorageState, writeStorageState } from "./storage-state.js";
 
+type PageOptions = { blockMedia?: boolean };
+
 export interface PageSession {
   withPage<T>(id: string, task: (page: Page, state: PageState) => Promise<T>, timeoutSeconds?: number): Promise<T>;
-  createPage(onClose?: () => void): Promise<string>;
+  createPage(onClose?: () => void, options?: PageOptions): Promise<string>;
   closePage(id: string): Promise<void>;
 }
 
@@ -176,9 +178,20 @@ export class BrowserSession implements PageSession {
     return settled;
   }
 
-  createPage(onClose?: () => void): Promise<string> {
+  createPage(onClose?: () => void, { blockMedia = false }: PageOptions = {}): Promise<string> {
     return this.enqueue(this.sessionQueue, async () => {
       const page = await this.context.newPage();
+      if (blockMedia) {
+        try {
+          await page.route("**/*", route => {
+            const type = route.request().resourceType();
+            return type === "image" || type === "media" ? route.abort() : route.fallback();
+          });
+        } catch (error) {
+          await page.close().catch(() => undefined);
+          throw error;
+        }
+      }
       if (this.closing) {
         await page.close();
         throw new ZhihuError("browser_unavailable", "Chrome connection is closing");

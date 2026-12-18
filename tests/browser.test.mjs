@@ -121,6 +121,65 @@ test("a fresh context restores login and queues operations independently for eac
   }
 });
 
+test("work pages block image and video requests on each navigation", {
+  skip: process.env.ZHIHU_TEST_BROWSER !== "1",
+  timeout: 20_000,
+}, async () => {
+  const received = [];
+  const server = createServer((request, response) => {
+    received.push(request.url);
+    switch (request.url) {
+      case "/":
+        return response.writeHead(200, { "Content-Type": "text/html" }).end(`<!doctype html>
+          <link rel="stylesheet" href="/style">
+          <img src="/picture">
+          <video preload="auto" src="/movie"></video>
+          <script src="/script"></script>`);
+      case "/style":
+        return response.writeHead(200, { "Content-Type": "text/css" }).end("body { color: rgb(1, 2, 3) }");
+      case "/script":
+        return response.writeHead(200, { "Content-Type": "text/javascript" }).end(`
+          fetch('/data').then(response => response.json()).then(data => {
+            document.body.dataset.result = data.result;
+          });
+        `);
+      case "/data":
+        return response.writeHead(200, { "Content-Type": "application/json" }).end('{"result":"ready"}');
+      default:
+        return response.writeHead(404).end();
+    }
+  });
+  await once(server.listen(0, "127.0.0.1"), "listening");
+  const url = `http://127.0.0.1:${server.address().port}/`;
+  let session;
+  try {
+    session = await BrowserSession.launch(undefined, false);
+    const normalId = await session.createPage();
+    await session.withPage(normalId, page => page.goto(url));
+    assert.ok(received.includes("/picture"));
+    assert.ok(received.includes("/movie"));
+    await session.closePage(normalId);
+    received.length = 0;
+
+    const workId = await session.createPage(undefined, { blockMedia: true });
+    await session.withPage(workId, async page => {
+      const blocked = [];
+      page.on("requestfailed", request => blocked.push(new URL(request.url()).pathname));
+      for (const navigate of [() => page.goto(url), () => page.reload()]) {
+        await navigate();
+        await page.waitForSelector('body[data-result="ready"]');
+        assert.equal(await page.locator("body").evaluate(body => getComputedStyle(body).color), "rgb(1, 2, 3)");
+      }
+      assert.deepEqual(blocked.sort(), ["/movie", "/movie", "/picture", "/picture"]);
+    });
+    assert.deepEqual(received.filter(path => path !== "/favicon.ico").sort(),
+      ["/", "/", "/data", "/data", "/script", "/script", "/style", "/style"]);
+  } finally {
+    await session?.close();
+    server.close();
+  }
+});
+
 test("page deadlines remove queued operations and reject running operations before close completes", {
   skip: process.env.ZHIHU_TEST_BROWSER !== "1",
   timeout: 20_000,
@@ -178,8 +237,8 @@ test("MCP reports a running browser task timeout before releasing the page slot"
   const navigated = Promise.withResolvers();
   const calls = [];
   const browser = {
-    async createPage(onClose) {
-      const pageId = await session.createPage(onClose);
+    async createPage(onClose, options) {
+      const pageId = await session.createPage(onClose, options);
       calls.push("created");
       if (calls.length > 1) {
         await session.withPage(pageId, page => page.route(`${origin}/**`, route => route.fulfill({ status: 429 })));
