@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
-import { zhihuOrigin } from "./browser/page.js";
 import { BrowserSession } from "./browser/session.js";
 import { getConfig } from "./config/index.js";
+import { withZhihuPage } from "./zhihu/pages/work-page.js";
 
 async function main(): Promise<void> {
   const { storageStatePath } = getConfig().browser;
@@ -21,10 +21,10 @@ async function main(): Promise<void> {
   try {
     const pageId = await session.createPage(stop);
     console.log("已加载登录快照。请在浏览器中手动测试，关闭测试标签页或按 Ctrl+C 退出。");
-    void session.withPage(pageId, async page => {
-      const response = await page.goto(zhihuOrigin, { waitUntil: "domcontentloaded", timeout: 20_000 });
-      if (!response || response.status() >= 400) {
-        const status = response ? `HTTP ${response.status()}` : "未收到页面响应";
+    void withZhihuPage(session, pageId, undefined, async work => {
+      const httpStatus = await work.home().openForManualCheck(20_000);
+      if (httpStatus === undefined || httpStatus >= 400) {
+        const status = httpStatus === undefined ? "未收到页面响应" : `HTTP ${httpStatus}`;
         console.error(`知乎首页加载结果为 ${status}，可继续在浏览器中检查。`);
       }
     }).catch(() => {

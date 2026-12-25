@@ -1,0 +1,173 @@
+import type { Response } from "playwright";
+import { afterResponse, checkPage, checkStatus, scrollPage, visit, zhihuOrigin } from "../../browser/page.js";
+import type { AnswerSummary } from "../entity/answer.js";
+import type { PageQuery, PageResult } from "../entity/pagination.js";
+import type { QuestionDetail } from "../entity/question.js";
+import { ZhihuError } from "../error.js";
+import { AnswerList, type AnswerBatch, type AnswerSort } from "../operations/answer-list.js";
+import { answerFrom } from "../operations/answer-summary.js";
+import { parseQuestionDetail } from "../operations/question-detail.js";
+import { emptyPage, readPageList } from "../utils/pagination.js";
+import { id, parseJson, record, rows, text, type RecordData } from "../utils/parse.js";
+import { initialState, listPayload, normalizePageTimeout, pageStopFromBrowser } from "./response.js";
+import type { WorkPage } from "./work-page.js";
+
+export class QuestionPage {
+  private readonly path: string;
+  private readonly feedsPath: string;
+  private document?: Response;
+  private readonly answers = new Map<AnswerSort, { list: AnswerList; prefetched: Response[] }>();
+
+  constructor(private readonly work: WorkPage, readonly questionId: string) {
+    this.path = `/question/${questionId}`;
+    this.feedsPath = `/api/v4/questions/${questionId}/feeds`;
+  }
+
+  async open(timeout: number): Promise<this> {
+    this.document = await this.work.transition(this, () =>
+      visit(this.work.page, this.path, timeout, { waitForDocumentReload: true }));
+    return this;
+  }
+
+  async readDetail(timeout: number): Promise<QuestionDetail> {
+    this.work.assertCurrent(this);
+    if (!this.document) throw new ZhihuError("unexpected_response", "The question document was not opened");
+    return parseQuestionDetail(await initialState(this.document, timeout), this.questionId);
+  }
+
+  async readAnswers(sort: AnswerSort, query: Required<PageQuery>, timeout: number): Promise<PageResult<AnswerSummary>> {
+    let entry = this.answers.get(sort);
+    if (!entry) {
+      if (query.offset !== 0) return emptyPage(query, "offset_not_loaded");
+      try {
+        entry = await this.openAnswers(sort, timeout);
+      } catch (error) {
+        return emptyPage(query, pageStopFromBrowser(error));
+      }
+    }
+    const { list, prefetched } = entry;
+    const canContinue = this.work.isCurrent(this) && list.revision === this.work.revision;
+    return readPageList(list, query, canContinue, async () => {
+      try {
+        return list.append(await this.nextAnswers(sort, list, prefetched, timeout));
+      } catch (error) {
+        throw normalizePageTimeout(error);
+      }
+    });
+  }
+
+  completedAnswers(sort: AnswerSort) {
+    const results = this.answers.get(sort)?.list.results;
+    return results?.end ? results : undefined;
+  }
+
+  private async openAnswers(sort: AnswerSort, timeout: number) {
+    const page = this.work.page;
+    const prefetched: Response[] = [];
+    const capture = (response: Response) => {
+      const url = new URL(response.url());
+      if (url.origin === zhihuOrigin && url.pathname === this.feedsPath && response.request().method() === "GET" &&
+          url.searchParams.get("order") !== "updated" && prefetched.length < 3) {
+        prefetched.push(response);
+      }
+    };
+    const batch = await this.work.transition(this, async () => {
+      if (sort === "default") page.on("response", capture);
+      try {
+        const document = await visit(page, this.path, timeout);
+        if (sort === "default") return this.initialAnswers(await initialState(document, timeout));
+
+        await page.getByRole("combobox", { name: "默认排序" }).click({ timeout });
+        const response = await afterResponse(page, this.feedsPath, params => params.get("order") === "updated",
+          () => page.getByRole("option", { name: "按时间排序" }).click({ timeout }), timeout);
+        return this.answerBatch(response, timeout);
+      } finally {
+        if (sort === "default") page.off("response", capture);
+      }
+    });
+    const list = new AnswerList(this.work.revision);
+    list.append(batch);
+    const entry = { list, prefetched };
+    this.answers.set(sort, entry);
+    return entry;
+  }
+
+  private initialAnswers(state: RecordData): AnswerBatch {
+    const entities = record(state.entities);
+    const listing = record(record(record(state.question).answers)[this.questionId]);
+    if (listing.needForceLogin) throw new ZhihuError("login_required", "Zhihu requested sign-in for the answer list");
+    if (!Array.isArray(listing.ids)) {
+      const question = record(record(entities.questions)[this.questionId]);
+      if (id(question.id) === this.questionId && question.answerCount === 0) return { items: [], end: true };
+      throw new ZhihuError("unexpected_response", "The ordered answer list was missing from the document");
+    }
+    const answers = record(entities.answers);
+    const items = rows(listing.ids).flatMap(ref => {
+      const answerId = id(ref.target);
+      const answer = answerId && ref.targetType === "answer"
+        ? answerFrom(record(answers[answerId]), this.questionId) : undefined;
+      return answer ? [answer] : [];
+    });
+    return { items, end: listing.isDrained === true, nextUrl: text(listing.next) };
+  }
+
+  private async nextAnswers(sort: AnswerSort, list: AnswerList, prefetched: Response[], timeout: number) {
+    const buffered = prefetched.shift();
+    if (buffered) return this.answerBatch(buffered, timeout);
+    if (sort === "default" && list.nextUrl) return this.fetchNextAnswers(list.nextUrl, timeout);
+    const page = this.work.page;
+    const response = await afterResponse(page, this.feedsPath,
+      params => (params.get("order") === "updated") === (sort === "updated") &&
+        !list.offsets.has(params.get("offset") ?? ""),
+      () => scrollPage(page), timeout);
+    return this.answerBatch(response, timeout);
+  }
+
+  private async answerBatch(response: Response, timeout: number): Promise<AnswerBatch> {
+    checkStatus(response.status());
+    const { data, end, payload } = await listPayload(response, timeout);
+    const offset = new URL(response.url()).searchParams.get("offset") ?? "";
+    return { items: this.answerItems(data), end, offset, nextUrl: text(record(payload.paging).next) };
+  }
+
+  private answerItems(data: RecordData[]): AnswerSummary[] {
+    return data.flatMap(row => {
+      const answer = answerFrom(record(row.target), this.questionId);
+      return answer ? [answer] : [];
+    });
+  }
+
+  private async fetchNextAnswers(nextUrl: string, timeout: number): Promise<AnswerBatch> {
+    const next = new URL(nextUrl, zhihuOrigin);
+    if (next.origin !== zhihuOrigin || next.pathname !== this.feedsPath) {
+      throw new ZhihuError("unexpected_response", "The next answer batch did not match the target question");
+    }
+    const page = this.work.page;
+    await checkPage(page);
+    const response = await page.evaluate(async ({ url, timeoutMs }) => {
+      try {
+        const result = await fetch(url, { redirect: "manual", signal: AbortSignal.timeout(timeoutMs) });
+        return {
+          status: result.status, type: result.type, mime: result.headers.get("content-type"),
+          body: await result.text(),
+        };
+      } catch (error) {
+        if (error instanceof DOMException && /^(TimeoutError|AbortError)$/.test(error.name)) return null;
+        throw error;
+      }
+    }, { url: next.href, timeoutMs: timeout });
+    if (!response) throw new ZhihuError("stalled", "Timed out loading more answers");
+    if (response.type === "opaqueredirect") throw new ZhihuError("access_restricted", "Zhihu redirected the answer list");
+    checkStatus(response.status);
+    if (!response.mime?.includes("json")) {
+      throw new ZhihuError("unexpected_response", "Expected a JSON answer list");
+    }
+    const payload = parseJson(response.body);
+    const paging = record(payload.paging);
+    if (paging.need_force_login) throw new ZhihuError("login_required", "Zhihu requested sign-in");
+    if (!Array.isArray(payload.data)) {
+      throw new ZhihuError("unexpected_response", "Zhihu response lacked an answer list");
+    }
+    return { items: this.answerItems(rows(payload.data)), end: paging.is_end === true, nextUrl: text(paging.next) };
+  }
+}

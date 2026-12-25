@@ -16,6 +16,7 @@ import { BrowserSession } from "../dist/browser/session.js";
 import { loadConfig } from "../dist/config/load.js";
 import { createQrCodeDisplay, createQrCodeImage } from "../dist/login/qrcode.js";
 import { waitForZhihuLogin } from "../dist/login/session.js";
+import { withZhihuPage } from "../dist/zhihu/pages/work-page.js";
 import { createMcpServer } from "../dist/mcp/server.js";
 import { BrowserZhihuClient } from "../dist/zhihu/browser-client.js";
 import { ZhihuMcpClient } from "../dist/zhihu/mcp-client.js";
@@ -291,6 +292,89 @@ test("MCP reports a running browser task timeout before releasing the page slot"
   }
 });
 
+test("login diagnostics require readable data from the first recommendation", {
+  skip: process.env.ZHIHU_TEST_BROWSER !== "1",
+  timeout: 20_000,
+}, async () => {
+  const session = await BrowserSession.launch(undefined, false);
+  const config = loadConfig({ ZHIHU_MAX_PAGES: "1" });
+  const operations = new BrowserZhihuClient(session, {
+    ...config, browser: { ...config.browser, responseTimeoutMs: 1_000 },
+  });
+  const visited = [];
+  const articlePath = "/p/123";
+  const articleUrl = `https://zhuanlan.zhihu.com${articlePath}`;
+  const recommendation = link => `<article class="TopstoryItem-isRecommend">
+    <h2 class="ContentItem-title"><a href="${link}">推荐帖子</a></h2></article>`;
+  let scenario = "logged_in";
+  try {
+    const setupId = await session.createPage();
+    const context = await session.withPage(setupId, async page => {
+      const context = page.context();
+      await context.route("**/*", route => {
+        const url = new URL(route.request().url());
+        if (url.origin !== origin && url.href !== articleUrl) return route.abort();
+        visited.push(url.pathname);
+        const html = (body, status = 200) => route.fulfill({ status, contentType: "text/html; charset=utf-8", body });
+        if (url.pathname === "/") {
+          if (scenario === "unauthorized") return html("Unauthorized", 401);
+          if (scenario === "limited") return html("Rate limited", 429);
+          if (scenario === "restricted") return html("Forbidden", 403);
+          if (scenario === "verification") return html("<title>安全验证 - 知乎</title>", 403);
+          if (scenario === "signin") return html("<script>history.replaceState(null, '', '/signin')</script>");
+          if (scenario === "public") return html("<main>公开首页</main>");
+          if (scenario === "timeout") return;
+          const first = scenario.startsWith("article") ? articleUrl : answerPath;
+          const feed = scenario === "no_feed" ? "" : recommendation(first) + recommendation("/question/999");
+          return html(`<header><button class="AppHeader-profileEntry">账号</button></header><main>${feed}</main>`);
+        }
+        if (url.pathname === answerPath) {
+          if (scenario === "post_restricted") return html("Forbidden", 403);
+          const answers = scenario === "unreadable" ? {} : { [answerId]: answer };
+          return html(`<script id="js-initialData" type="application/json">${JSON.stringify({
+            initialState: { entities: { answers } },
+          })}</script>`);
+        }
+        if (url.href === articleUrl) {
+          if (scenario === "article_reloads" && visited.length === 2) {
+            return html("<script>setTimeout(() => location.reload(), 50)</script>", 403);
+          }
+          if (scenario === "article_blocked") return html("Forbidden", 403);
+          return html(`<script id="js-initialData" type="application/json">${JSON.stringify({
+            initialState: { entities: { articles: { "123": { id: "123", title: "文章", content: "<p>正文</p>" } } } },
+          })}</script>`);
+        }
+        return html("Unexpected request", 404);
+      });
+      return context;
+    });
+    await session.closePage(setupId);
+    assert.equal((await operations.checkLogin()).status, "login_required");
+    assert.deepEqual(visited, []);
+    await context.addCookies([{ name: "z_c0", value: "fixture", url: origin }]);
+    for (const [fixture, expected] of Object.entries({
+      logged_in: "logged_in", article: "logged_in", article_reloads: "logged_in", article_blocked: "access_restricted",
+      public: "unknown", no_feed: "unknown",
+      unreadable: "unknown", post_restricted: "access_restricted", unauthorized: "login_required",
+      signin: "login_required", restricted: "access_restricted",
+      verification: "verification_required", limited: "rate_limited", timeout: "unknown",
+    })) {
+      scenario = fixture;
+      visited.length = 0;
+      const result = await operations.checkLogin();
+      assert.equal(result.status, expected, JSON.stringify({ fixture, visited, result }));
+      const post = fixture.startsWith("article") ? articlePath
+        : ["logged_in", "unreadable", "post_restricted"].includes(fixture) ? answerPath : undefined;
+      const expectedVisits = post ? ["/", post] : ["/"];
+      if (fixture === "article_reloads") expectedVisits.push(articlePath);
+      assert.deepEqual(visited, expectedVisits, fixture);
+      assert.equal(context.pages().length, 0, fixture);
+    }
+  } finally {
+    await Promise.allSettled([operations.close(), session.close()]);
+  }
+});
+
 test("login detection waits for a session cookie and a normal Zhihu page", {
   skip: process.env.ZHIHU_TEST_BROWSER !== "1",
   timeout: 20_000,
@@ -333,8 +417,8 @@ test("login renders each new browser QR code once in the terminal and as a tempo
   const session = await BrowserSession.launch(undefined, false);
   try {
     const pageId = await session.createPage();
+    const imageOrigin = "https://assets.zhihu.com";
     await session.withPage(pageId, async page => {
-      const imageOrigin = "https://assets.zhihu.com";
       await page.route(`${imageOrigin}/*.png`, async route => {
         const name = new URL(route.request().url()).pathname;
         await route.fulfill({ contentType: "image/png", body: await toBuffer(name) });
@@ -343,40 +427,45 @@ test("login renders each new browser QR code once in the terminal and as a tempo
         contentType: "text/html",
         body: '<canvas class="Qrcode-qrcode"></canvas>',
       }));
-      await page.goto(`${origin}/signin`);
-      const messages = [];
-      const display = createQrCodeDisplay(message => messages.push(message));
-      await display(page);
-      await image.onPending(page);
-      assert.equal(messages.length, 0);
-      assert.equal(paths.length, 0);
+    });
+    const binding = {};
+    const withSignIn = action => withZhihuPage(session, pageId, undefined, work => action(work.signIn()), binding);
+    await withSignIn(signIn => signIn.open(5_000));
+    const messages = [];
+    const display = createQrCodeDisplay(message => messages.push(message));
+    const pending = () => withSignIn(async signIn => {
+      const screenshot = await signIn.captureQrCode();
+      await display(screenshot);
+      await image.onPending(screenshot);
+    });
+    await pending();
+    assert.equal(messages.length, 0);
+    assert.equal(paths.length, 0);
 
-      for (const value of ["fixture-qr-first", "fixture-qr-second"]) {
-        await page.locator("canvas").evaluate(async (canvas, dataUrl) => {
+    for (const value of ["fixture-qr-first", "fixture-qr-second"]) {
+      await session.withPage(pageId, page =>
+        page.locator("canvas").evaluate(async (canvas, dataUrl) => {
           const image = new Image();
           image.src = dataUrl;
           await image.decode();
           canvas.width = image.width;
           canvas.height = image.height;
           canvas.getContext("2d").drawImage(image, 0, 0);
-        }, `${imageOrigin}/${value}.png`);
-        await display(page);
-        await display(page);
-        await image.onPending(page);
-        await image.onPending(page);
-        const png = PNG.sync.read(await readFile(paths.at(-1)));
-        const qr = jsQR(new Uint8ClampedArray(png.data), png.width, png.height);
-        assert.equal(qr?.data, `/${value}.png`);
-      }
-      assert.equal(messages.length, 2);
-      assert.notEqual(messages[0], messages[1]);
-      for (const message of messages) {
-        assert.match(message, /[█▀▄]/);
-        assert.doesNotMatch(message, /fixture-qr/);
-      }
-      assert.equal(paths.length, 2);
-      assert.equal(paths[0], paths[1]);
-    });
+        }, `${imageOrigin}/${value}.png`));
+      await pending();
+      await pending();
+      const png = PNG.sync.read(await readFile(paths.at(-1)));
+      const qr = jsQR(new Uint8ClampedArray(png.data), png.width, png.height);
+      assert.equal(qr?.data, `/${value}.png`);
+    }
+    assert.equal(messages.length, 2);
+    assert.notEqual(messages[0], messages[1]);
+    for (const message of messages) {
+      assert.match(message, /[█▀▄]/);
+      assert.doesNotMatch(message, /fixture-qr/);
+    }
+    assert.equal(paths.length, 2);
+    assert.equal(paths[0], paths[1]);
   } finally {
     await session.close();
   }
@@ -477,10 +566,49 @@ test("stdio starts the service with its own Chromium", {
       env: { ...process.env, ZHIHU_CONFIG: configPath },
     });
     await client.connect(transport);
-    assert.equal((await client.listTools()).tools.length, 7);
+    assert.equal((await client.listTools()).tools.length, 8);
   } finally {
     await client.close();
     await rm(profile, { recursive: true, force: true });
+  }
+});
+
+test("home hands its work page to the same answer page used for direct reads", {
+  skip: process.env.ZHIHU_TEST_BROWSER !== "1",
+  timeout: 20_000,
+}, async () => {
+  const session = await BrowserSession.launch(undefined, false);
+  const visited = [];
+  try {
+    const pageId = await session.createPage();
+    await session.withPage(pageId, page => page.context().route("**/*", route => {
+      const url = new URL(route.request().url());
+      if (url.origin !== origin) return route.abort();
+      visited.push(url.pathname);
+      if (url.pathname === "/") return route.fulfill({
+        contentType: "text/html",
+        body: document(`<header><button class="AppHeader-profileEntry">账号</button></header>
+          <main><article class="TopstoryItem-isRecommend"><h2 class="ContentItem-title">
+          <a href="${answerPath}">推荐帖子</a></h2></article></main>`),
+      });
+      return serveFixture(route, []);
+    }));
+    const timeout = 1_000;
+    await withZhihuPage(session, pageId, undefined, async work => {
+      const home = await work.home().open(timeout);
+      assert.equal(await home.waitForAccountMenu(timeout), true);
+      const recommended = await home.openFirstRecommendation(timeout);
+      assert.ok(recommended);
+      const detail = await recommended.readDetail(timeout);
+      assert.equal(detail.answerId, answerId);
+      await assert.rejects(async () => home.waitForAccountMenu(timeout), { code: "browser_unavailable" });
+      const direct = await work.answer({ questionId, answerId }).open(timeout);
+      assert.deepEqual(await direct.readDetail(timeout), detail);
+      await assert.rejects(recommended.readDetail(timeout), { code: "browser_unavailable" });
+    });
+    assert.deepEqual(visited, ["/", answerPath, answerPath]);
+  } finally {
+    await session.close();
   }
 });
 
@@ -497,6 +625,7 @@ test("MCP tools expire idle searches and read details after a document reload", 
     const searches = [];
     const observed = [];
     let openPages;
+    let rejectFirstHomepage = true;
     const reloadOnFirstVisit = new Set([`/question/${questionId}`, answerPath]);
     await browser.withPage(setupPageId, async page => {
       const context = page.context();
@@ -506,6 +635,10 @@ test("MCP tools expire idle searches and read details after a document reload", 
         const url = new URL(route.request().url());
         observed.push(url.pathname);
         if (url.origin !== origin) return route.abort();
+        if (url.pathname === "/" && rejectFirstHomepage) {
+          rejectFirstHomepage = false;
+          return route.fulfill({ status: 403, contentType: "text/html", body: document("Forbidden") });
+        }
         if (reloadOnFirstVisit.delete(url.pathname)) {
           return route.fulfill({
             status: 403,
@@ -530,7 +663,10 @@ test("MCP tools expire idle searches and read details after a document reload", 
       assert.deepEqual(JSON.parse(text), JSON.parse(JSON.stringify(result.structuredContent)));
       return result.structuredContent;
     };
-    assert.equal((await client.listTools()).tools.length, 7);
+    assert.equal((await client.listTools()).tools.length, 8);
+    assert.deepEqual(await call("zhihu_search_questions", { keyword: "A", limit: 20 }), {
+      items: [], page: { offset: 0, limit: 20, hasMore: null },
+    });
     const firstPageA = await call("zhihu_search_questions", { keyword: "A", limit: 20 });
     assert.equal(firstPageA.items[0].questionId, "1");
     assert.equal(firstPageA.items[0].url, `${origin}/question/1`);
@@ -539,12 +675,6 @@ test("MCP tools expire idle searches and read details after a document reload", 
     assert.deepEqual(firstPageA.items[0].excerptImages, [{ index: 1, url: chartUrl }]);
     assert.deepEqual(firstPageA.items[0].matchedAnswerIds, ["991"]);
     await call("zhihu_search_questions", { keyword: "B", limit: 20 });
-    const pageA = await call("zhihu_search_questions", { keyword: "A", offset: 20, limit: 10 });
-    assert.equal(pageA.items[0].questionId, "21");
-    assert.equal(pageA.items.length, 10);
-    assert.deepEqual(openPages(), ["/search"]);
-    assert.deepEqual(await call("zhihu_search_questions", { keyword: "A", offset: 20, limit: 10 }), pageA);
-    assert.deepEqual(searches, ["A:0", "B:0", "A:20"]);
     const question = await call("zhihu_get_question", { questionId });
     assert.equal(question.questionId, questionId);
     assert.equal(question.url, `${origin}/question/${questionId}`);
@@ -552,6 +682,12 @@ test("MCP tools expire idle searches and read details after a document reload", 
     assert.deepEqual(question.detailImages, []);
     assert.equal(Object.hasOwn(question, "detailHtml"), false);
     assert.equal(observed.filter(path => path === `/question/${questionId}`).length, 2);
+    const pageA = await call("zhihu_search_questions", { keyword: "A", offset: 20, limit: 10 });
+    assert.equal(pageA.items[0].questionId, "21");
+    assert.equal(pageA.items.length, 10);
+    assert.deepEqual(openPages(), ["/search"]);
+    assert.deepEqual(await call("zhihu_search_questions", { keyword: "A", offset: 20, limit: 10 }), pageA);
+    assert.deepEqual(searches, ["A:0", "B:0", "A:20"]);
     const answers = await call("zhihu_list_answers", { questionId, limit: 1 });
     assert.deepEqual(answers.items.map(item => item.answerId), [answerId]);
     assert.equal(answers.items[0].url, `${origin}${answerPath}`);
@@ -584,6 +720,7 @@ test("MCP tools expire idle searches and read details after a document reload", 
     assert.deepEqual(replies.items.map(reply => reply.url), [`${origin}${answerPath}`, `${origin}${answerPath}`]);
     assert.deepEqual(replies.items.map(reply => reply.images), [[{ index: 1, url: chartUrl }], []]);
     assert.ok(!openPages().includes(answerPath));
+    assert.equal(observed.filter(path => path === answerPath).length, 3);
     assert.deepEqual(await call("zhihu_list_comments", { questionId, answerId }), comments);
     assert.deepEqual(await call("zhihu_list_comment_replies", { questionId, answerId, rootCommentId }), replies);
     assert.ok(!openPages().includes(answerPath));

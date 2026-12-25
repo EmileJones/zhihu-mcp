@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { checkStatus } from "../dist/browser/page.js";
+import { CommentPanel } from "../dist/zhihu/operations/comment-panel.js";
 import { Collection, fillPage } from "../dist/zhihu/utils/pagination.js";
 import { htmlToText, parseJson, parseRichText } from "../dist/zhihu/utils/parse.js";
 import { pageStop } from "../dist/zhihu/entity/pagination.js";
@@ -72,4 +73,52 @@ test("403 returns the cached part and stops further requests in the call", async
   assert.equal(loads, 1);
   assert.deepEqual(result.items, [{ id: "2" }]);
   assert.equal(result.page.stopReason, "access_restricted");
+});
+
+test("comment results stay readable across panel transitions while only the active root list can advance", async () => {
+  const panel = new CommentPanel();
+  const first = { offset: 0, limit: 1 };
+  const next = { offset: 1, limit: 1 };
+  const wide = { offset: 0, limit: 2 };
+  const operations = [];
+  let revision = 0;
+  const actions = {
+    revision: () => revision,
+    isActive: () => true,
+    async openRoots(sort) {
+      operations.push(`open:${sort}`);
+      revision++;
+      const commentId = sort === "score" ? "1" : "2";
+      return { items: [{ commentId, inlineReplies: [], repliesComplete: false }], end: false, offset: "0" };
+    },
+    async nextRoots() {
+      assert.fail("An inactive root list cannot trigger a request");
+    },
+    async expandReplies({ commentId }) {
+      operations.push(`expand:${commentId}`);
+      return { items: [{ commentId: `${commentId}1` }], end: false };
+    },
+  };
+
+  const score = await panel.readRoots("score", first, actions);
+  const latest = await panel.readRoots("ts", first, actions);
+  assert.deepEqual(score.items.map(item => item.commentId), ["1"]);
+  assert.deepEqual(latest.items.map(item => item.commentId), ["2"]);
+  assert.deepEqual(await panel.readRoots("score", first, actions), score);
+  assert.equal((await panel.readRoots("score", next, actions)).page.stopReason, "continuation_unavailable");
+  assert.deepEqual(operations, ["open:score", "open:ts"]);
+
+  const replies = await panel.readReplies("2", wide, actions);
+  assert.deepEqual(replies.items.map(item => item.commentId), ["21"]);
+  assert.equal(replies.page.stopReason, "pagination_unsupported");
+  assert.deepEqual(await panel.readRoots("ts", first, actions), latest);
+  assert.equal((await panel.readRoots("ts", next, actions)).page.stopReason, "continuation_unavailable");
+  assert.equal((await panel.readReplies("2", next, actions)).page.stopReason, "pagination_unsupported");
+  assert.deepEqual(operations, ["open:score", "open:ts", "expand:2"]);
+
+  revision++;
+  assert.deepEqual(await panel.readReplies("2", wide, actions), replies);
+  const recovered = await panel.readReplies("1", wide, actions);
+  assert.deepEqual(recovered.items.map(item => item.commentId), ["11"]);
+  assert.deepEqual(operations, ["open:score", "open:ts", "expand:2", "open:score", "expand:1"]);
 });

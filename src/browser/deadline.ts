@@ -1,4 +1,4 @@
-import { ZhihuError } from "./page.js";
+import { ZhihuError } from "../zhihu/error.js";
 
 export function requestTimeout(): ZhihuError {
   return new ZhihuError("request_timeout", "The browser task timed out");

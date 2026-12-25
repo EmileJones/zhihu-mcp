@@ -1,8 +1,7 @@
 import { setTimeout as delay } from "node:timers/promises";
-import type { Page } from "playwright";
-import { checkPage, ZhihuError, zhihuOrigin } from "../browser/page.js";
 import { BrowserSession } from "../browser/session.js";
 import type { AppConfig } from "../config/types.js";
+import { withZhihuPage } from "../zhihu/pages/work-page.js";
 import { createQrCodeDisplay, createQrCodeImage } from "./qrcode.js";
 
 export type LoginMode = "ui" | "qrcode" | "qrcode-image";
@@ -30,10 +29,7 @@ export async function runLogin(
       console.log("请在弹出的知乎页面登录。检测到登录成功后将自动保存并关闭浏览器。");
     }
     try {
-      const status = await session.withPage(pageId, async page => {
-        const response = await page.goto(`${zhihuOrigin}/signin`, { waitUntil: "domcontentloaded", timeout: 20_000 });
-        return response?.status();
-      });
+      const status = await withZhihuPage(session, pageId, undefined, work => work.signIn().open(20_000));
       if (status !== undefined && status >= 400) console.error(`知乎登录页返回 HTTP ${status}。`);
     } catch {
       cancelled.signal.throwIfAborted();
@@ -70,33 +66,18 @@ export async function runLogin(
 }
 
 export async function waitForZhihuLogin(
-  session: BrowserSession, pageId: string, signal: AbortSignal, onPending?: (page: Page) => Promise<void>,
+  session: BrowserSession, pageId: string, signal: AbortSignal, onPending?: (qrImage?: Buffer) => Promise<void>,
 ): Promise<void> {
   for (;;) {
     signal.throwIfAborted();
-    const loggedIn = await session.withPage(pageId, async page => {
-      if (await isLoggedIn(page)) return true;
+    const loggedIn = await withZhihuPage(session, pageId, undefined, async work => {
+      const signIn = work.signIn();
+      if (await signIn.isLoggedIn()) return true;
       signal.throwIfAborted();
-      await onPending?.(page);
+      if (onPending) await onPending(await signIn.captureQrCode());
       return false;
     });
     if (loggedIn) return;
     await delay(1_000, undefined, { signal });
   }
-}
-
-async function isLoggedIn(page: Page): Promise<boolean> {
-  const cookies = await page.context().cookies(zhihuOrigin);
-  if (!cookies.some(cookie => cookie.name === "z_c0" && cookie.value !== "")) return false;
-
-  const url = page.url();
-  try {
-    await checkPage(page);
-  } catch (error) {
-    if (page.url() !== url) return false;
-    if (error instanceof ZhihuError && ["login_required", "verification_required", "unexpected_response"]
-      .includes(error.code)) return false;
-    throw error;
-  }
-  return page.url() === url;
 }

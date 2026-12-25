@@ -1,5 +1,5 @@
-import type { z } from "zod";
-import { ZhihuError } from "../browser/page.js";
+import { z } from "zod";
+import { ZhihuError } from "./error.js";
 import type { McpProvider } from "../mcp/provider.js";
 import { defineTool as defineMcpTool, type McpTool, type ToolDefinition } from "../mcp/tool.js";
 import { answerDetail, answerSummary, getAnswerInput, listAnswersInput } from "./entity/answer.js";
@@ -7,6 +7,7 @@ import { commentReply, listCommentsInput, listRepliesInput, rootComment } from "
 import { pageResultSchema } from "./entity/pagination.js";
 import { getQuestionInput, questionDetail, questionHit, searchQuestionsInput } from "./entity/question.js";
 import type { ZhihuOperations } from "./operations.js";
+import { loginStatusResult } from "./operations/login-status.js";
 import { viewImageTool } from "./operations/view-image.js";
 
 function defineTool<Input extends z.ZodObject, Output extends z.ZodObject>(
@@ -23,6 +24,13 @@ export class ZhihuMcpClient implements McpProvider {
 
   getTools(): readonly McpTool[] {
     return [
+      defineTool({
+        name: "zhihu_check_login",
+        description: "只读检查知乎首页是否显示账号菜单、第一条推荐帖是否可读。连续遇到 401 或 403 时可按需调用。",
+        inputSchema: z.strictObject({}),
+        outputSchema: loginStatusResult,
+        execute: () => this.operations.checkLogin(),
+      }),
       defineTool({
         name: "zhihu_search_questions",
         description: "按关键词搜索知乎问题，返回问题摘要和命中的回答 ID。同一关键词可按偏移继续读取。",

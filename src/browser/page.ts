@@ -1,19 +1,9 @@
 import { errors, type Page, type Response } from "playwright";
+import { ZhihuError } from "../zhihu/error.js";
+import { zhihuOrigin } from "../zhihu/utils/urls.js";
 
-export const zhihuOrigin = "https://www.zhihu.com";
-
-export type AccessCode =
-  | "login_required" | "verification_required" | "access_restricted" | "rate_limited";
-
-export class ZhihuError extends Error {
-  constructor(
-    readonly code: AccessCode | "browser_unavailable" | "unexpected_response" | "stalled" | "request_timeout",
-    message: string,
-  ) {
-    super(message);
-    this.name = "ZhihuError";
-  }
-}
+export { ZhihuError } from "../zhihu/error.js";
+export { zhihuOrigin } from "../zhihu/utils/urls.js";
 
 export function checkStatus(status: number): void {
   if (status === 401) throw new ZhihuError("login_required", "Zhihu returned HTTP 401");
@@ -24,7 +14,7 @@ export function checkStatus(status: number): void {
   }
 }
 
-export async function checkPage(page: Page): Promise<void> {
+export async function checkPage(page: Page, expectedOrigin = zhihuOrigin): Promise<void> {
   if (page.isClosed()) throw new ZhihuError("browser_unavailable", "The work page was closed");
   const url = new URL(page.url());
   if (/^\/(signin|signup)(\/|$)/.test(url.pathname)) {
@@ -34,7 +24,7 @@ export async function checkPage(page: Page): Promise<void> {
       /安全验证|访问受限|请求异常|人机验证/.test(await page.title())) {
     throw new ZhihuError("verification_required", "Zhihu requires verification in Chrome");
   }
-  if (url.origin !== zhihuOrigin) {
+  if (url.origin !== expectedOrigin) {
     throw new ZhihuError("unexpected_response", "Navigation left the Zhihu origin");
   }
 }
@@ -43,9 +33,9 @@ export async function visit(
   page: Page,
   path: string,
   timeout: number,
-  { waitForDocumentReload = false } = {},
+  { waitForDocumentReload = false, origin = zhihuOrigin } = {},
 ): Promise<Response> {
-  const target = `${zhihuOrigin}${path}`;
+  const target = `${origin}${path}`;
   let response: Response | null;
   let observedDocument: Response | undefined;
   let targetWasForbidden = false;
@@ -55,7 +45,7 @@ export async function visit(
   const isReloadedDocument = (candidate: Response) =>
     candidate.status() === 200 && candidate.url() === target && isMainDocument(candidate);
   const observe = (candidate: Response) => {
-    if (!isMainDocument(candidate) || new URL(candidate.url()).origin !== zhihuOrigin) return;
+    if (!isMainDocument(candidate) || new URL(candidate.url()).origin !== origin) return;
     observedDocument = candidate;
     if (waitForDocumentReload && candidate.url() === target) {
       if (candidate.status() === 403) targetWasForbidden = true;
@@ -73,10 +63,12 @@ export async function visit(
   } catch (error) {
     if (targetWasForbidden) {
       if (reloadedDocument) return reloadedDocument;
+      if (new URL(page.url()).origin === origin) await checkPage(page, origin);
       try {
         return await page.waitForResponse(isReloadedDocument, { timeout });
       } catch (waitError) {
         if (!(waitError instanceof errors.TimeoutError)) throw waitError;
+        if (new URL(page.url()).origin === origin) await checkPage(page, origin);
         throw new ZhihuError("access_restricted", "Zhihu returned HTTP 403");
       }
     }
@@ -86,7 +78,7 @@ export async function visit(
   } finally {
     page.off("response", observe);
   }
-  await checkPage(page);
+  await checkPage(page, origin);
   return response;
 }
 

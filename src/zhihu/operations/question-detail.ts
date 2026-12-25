@@ -1,13 +1,9 @@
-import type { Page } from "playwright";
-import { visit, ZhihuError } from "../../browser/page.js";
 import type { QuestionDetail } from "../entity/question.js";
-import { count, id, initialState, parseRichText, record, text } from "../utils/parse.js";
+import { ZhihuError } from "../error.js";
+import { count, id, parseRichText, record, text, type RecordData } from "../utils/parse.js";
 import { questionUrl } from "../utils/urls.js";
 
-export async function readQuestion(page: Page, questionId: string, timeout: number): Promise<QuestionDetail> {
-  const path = `/question/${questionId}`;
-  const response = await visit(page, path, timeout, { waitForDocumentReload: true });
-  const state = await initialState(response, timeout);
+export function parseQuestionDetail(state: RecordData, questionId: string): QuestionDetail {
   const question = record(record(record(state.entities).questions)[questionId]);
   const title = text(question.title);
   const answerCount = count(question.answerCount);

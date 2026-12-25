@@ -26,6 +26,12 @@ npm run build
 
 图片默认写入系统临时目录。也可以指定一个已有的可写目录，例如 `npm run login:qrcode:image -- --output-dir /tmp`。登录成功、超时或取消后，脚本会清理本次生成的图片。
 
+连续遇到 `401` 或 `403` 时，可按需运行 `npm run login:check`，或调用无参数 MCP 工具 `zhihu_check_login`。检查不修改登录快照。只有知乎首页显示账号菜单，并能读取第一条推荐帖对应的内容数据，才返回 `logged_in`。缺少会话 Cookie、跳到登录页或收到 `401` 时返回 `login_required`；遇到安全验证页返回 `verification_required`。普通 `403` 返回 `access_restricted`，不能据此判断登录过期或账号异常。找不到帖子或无法验证内容时返回 `unknown`。脚本输出 JSON，只有确认登录时退出码为 `0`。
+
+推荐帖首次返回 `403` 时，检查会短暂等待浏览器自行重载同一地址，不主动重试。重载成功且读到匹配的帖子数据才算通过。
+
+重新登录并保存快照后，请重启已运行的 MCP 服务，使浏览器载入新快照。`npm run login:check` 每次启动都会读取磁盘上的快照。
+
 检测到登录成功后，脚本会自动保存快照、关闭浏览器并退出。默认快照路径是 `.zhihu-profile/storage-state.json`。快照含 Cookie 等登录凭据，请保存在本机。
 
 三种方式都在浏览器打开登录页、开始检测登录状态时计时。默认 60 秒，可以通过 `login.timeoutMs` 调整。超时会提示并退出，原有快照会保留。
@@ -177,6 +183,7 @@ HTTP 入口适用于服务端客户端调用，带 `Origin` 的浏览器请求�
 | `zhihu_list_comments` | `questionId`、`answerId` | 主评论及随附回复 `inlineReplies`，`sort` 可选 `score` 或 `ts`，默认 `score` |
 | `zhihu_list_comment_replies` | `questionId`、`answerId`、`rootCommentId` | 指定主评论下的回复列表，`replyToCommentId` 表示被回复的评论 |
 | `zhihu_view_image` | `url` | 查看一张知乎图片，成功时返回一个 MCP 图片块 |
+| `zhihu_check_login` | 无 | 检查首页账号菜单和第一条推荐帖是否可读，返回 `status` 和 `message` |
 
 搜索命中的回答可以直接用 `zhihu_get_answer` 读取。要按问题页的默认排序选回答，先调用 `zhihu_list_answers`。读取楼中楼时，把 `zhihu_list_comments` 返回的主评论 `commentId` 作为 `rootCommentId`。
 

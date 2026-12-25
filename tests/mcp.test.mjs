@@ -15,6 +15,9 @@ test("MCP lists schemas, validates IDs and dispatches tools from different provi
   const questionId = "2099463451399796522";
   const calls = [];
   const provider = new ZhihuMcpClient({
+    async checkLogin() {
+      return { status: "access_restricted", message: "无法判断是否登录过期。" };
+    },
     async getQuestion(id) {
       calls.push(id);
       if (id === "403") throw new ZhihuError("access_restricted", "Zhihu returned HTTP 403");
@@ -36,11 +39,16 @@ test("MCP lists schemas, validates IDs and dispatches tools from different provi
     await server.connect(serverTransport);
     await client.connect(clientTransport);
     const { tools } = await client.listTools();
-    assert.equal(tools.length, 8);
+    assert.equal(tools.length, 9);
+    const loginTool = tools.find(tool => tool.name === "zhihu_check_login");
+    assert.deepEqual(loginTool.inputSchema.properties, {});
+    const login = await client.callTool({ name: loginTool.name, arguments: {} });
+    assert.equal(login.structuredContent.status, "access_restricted");
+    assert.notEqual(login.isError, true);
     const imageTool = tools.find(tool => tool.name === "zhihu_view_image");
     assert.deepEqual(imageTool.inputSchema.required, ["url"]);
     assert.equal(imageTool.outputSchema, undefined);
-    for (const tool of tools.filter(tool => tool.name.startsWith("zhihu_") && tool !== imageTool)) {
+    for (const tool of tools.filter(tool => tool.name.startsWith("zhihu_") && tool !== imageTool && tool !== loginTool)) {
       const schema = tool.outputSchema.properties.items?.items ?? tool.outputSchema;
       assert.equal(schema.properties.url.type, "string", tool.name);
       assert.ok(schema.required.includes("url"), tool.name);

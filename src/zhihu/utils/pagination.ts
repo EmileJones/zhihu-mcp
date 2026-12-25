@@ -1,4 +1,4 @@
-import type { PageQuery, PageResult, PageStopReason } from "../entity/pagination.js";
+import { pageStop, type PageQuery, type PageResult, type PageStopReason } from "../entity/pagination.js";
 
 export class Collection<Item> {
   private readonly items: Item[] = [];
@@ -61,4 +61,30 @@ export async function fillPage<Item>(
     if (!collection.end && emptyBatches >= 2) return collection.read(query, "stalled");
   }
   return collection.read(query);
+}
+
+export function emptyPage<Item>(query: Required<PageQuery>, stopReason: PageStopReason): PageResult<Item> {
+  return { items: [], page: { ...query, cachedCount: 0, hasMore: null, stopReason } };
+}
+
+export function readCached<Item>(
+  results: Collection<Item>, query: Required<PageQuery>, stop?: PageStopReason,
+): PageResult<Item> {
+  if (results.end || results.count >= query.offset + query.limit) return results.read(query);
+  if (query.offset > results.count) return results.read(query, "offset_not_loaded");
+  return results.read(query, stop ?? "continuation_unavailable");
+}
+
+function isAccessStop(reason: PageStopReason): boolean {
+  return ["login_required", "verification_required", "access_restricted", "rate_limited"].includes(reason);
+}
+
+export async function readPageList<Item>(
+  entry: { results: Collection<Item>; stop?: PageStopReason },
+  query: Required<PageQuery>, canContinue: boolean, load: () => Promise<number>,
+): Promise<PageResult<Item>> {
+  if (!canContinue || entry.stop) return readCached(entry.results, query, entry.stop);
+  const result = await fillPage(entry.results, query, load, pageStop);
+  if (isAccessStop(result.page.stopReason)) entry.stop = result.page.stopReason;
+  return result;
 }

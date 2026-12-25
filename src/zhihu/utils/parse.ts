@@ -1,6 +1,5 @@
 import { parseFragment, type DefaultTreeAdapterTypes } from "parse5";
-import type { Response } from "playwright";
-import { ZhihuError } from "../../browser/page.js";
+import { ZhihuError } from "../error.js";
 import { imageUrl } from "./image-url.js";
 
 export type RecordData = Record<string, unknown>;
@@ -89,24 +88,8 @@ function initialScript(nodes: ChildNode[]): string | undefined {
   }
 }
 
-async function responseText(response: Response, timeout: number): Promise<string> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([
-      response.text(),
-      new Promise<never>((_resolve, reject) => {
-        timer = setTimeout(() => reject(new ZhihuError(
-          "stalled", "Timed out reading Zhihu response",
-        )), timeout);
-      }),
-    ]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-export async function initialState(response: Response, timeout: number): Promise<RecordData> {
-  const script = initialScript(parseFragment(await responseText(response, timeout)).childNodes);
+export function parseInitialState(html: string): RecordData {
+  const script = initialScript(parseFragment(html).childNodes);
   const state = script && parseJson(script).initialState;
   if (!state || typeof state !== "object") {
     throw new ZhihuError("unexpected_response", "Zhihu HTML did not contain its initial data");
@@ -114,12 +97,8 @@ export async function initialState(response: Response, timeout: number): Promise
   return record(state);
 }
 
-export async function listPayload(response: Response, timeout: number) {
-  const contentType = response.headers()["content-type"] ?? "";
-  if (!contentType.includes("json")) {
-    throw new ZhihuError("unexpected_response", "Expected a JSON list response from Zhihu");
-  }
-  const payload = parseJson(await responseText(response, timeout));
+export function parseListPayload(json: string) {
+  const payload = parseJson(json);
   const paging = record(payload.paging);
   if (paging.need_force_login) throw new ZhihuError("login_required", "Zhihu requested sign-in");
   if (!Array.isArray(payload.data)) {

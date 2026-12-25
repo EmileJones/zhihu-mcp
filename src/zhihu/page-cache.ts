@@ -1,5 +1,5 @@
 import { checkDeadline, remainingTime, requestTimeout } from "../browser/deadline.js";
-import { ZhihuError } from "../browser/page.js";
+import { ZhihuError } from "./error.js";
 import type { PageSession } from "../browser/session.js";
 import type { AppConfig } from "../config/types.js";
 

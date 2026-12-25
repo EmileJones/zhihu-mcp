@@ -1,6 +1,5 @@
 import { z } from "zod";
-import { errors } from "playwright";
-import { ZhihuError } from "../../browser/page.js";
+import { ZhihuError } from "../error.js";
 
 export function pageQueryShape(defaultLimit: number) {
   return {
@@ -47,7 +46,6 @@ export type PageResult<Item> = PagedItems<Item> & {
 };
 
 export function pageStop(error: unknown): PageStopReason {
-  if (error instanceof errors.TimeoutError) return "stalled";
   if (error instanceof ZhihuError) {
     const reason = pageStopReason.safeParse(error.code);
     if (reason.success) return reason.data;

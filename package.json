@@ -9,6 +9,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "login": "npm run build && node dist/login/index.js --ui",
+    "login:check": "npm run --silent build && node dist/login/check.js",
     "login:qrcode": "npm run build && node dist/login/index.js --qrcode",
     "login:qrcode:image": "npm run build && node dist/login/index.js --qrcode-image",
     "test:manual": "npm run build && node dist/manual-test.js",
