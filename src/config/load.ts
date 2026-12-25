@@ -59,7 +59,7 @@ function readConfigFile(path: string, optional: boolean) {
 export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
   const path = env.ZHIHU_CONFIG ? resolve(env.ZHIHU_CONFIG) : defaultConfigPath;
   const file = readConfigFile(path, !env.ZHIHU_CONFIG);
-  const pageIdleTtlMs = Number(env.ZHIHU_PAGE_IDLE_TTL_MS ?? file.pageCache?.idleTtlMs ?? 300_000);
+  const pageIdleTtlMs = Number(env.ZHIHU_PAGE_IDLE_TTL_MS ?? file.pageCache?.idleTtlMs ?? 120_000);
   if (!timerDurationSchema.safeParse(pageIdleTtlMs).success) {
     throw new Error("ZHIHU_PAGE_IDLE_TTL_MS must be a positive timer duration");
   }

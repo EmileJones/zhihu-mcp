@@ -64,7 +64,7 @@ npm start
 | `browser.profileDir` | `.zhihu-profile` | 服务、登录脚本和手动测试共用的登录快照目录，Docker 镜像内设为 `/var/lib/zhihu-mcp` | `ZHIHU_PROFILE` |
 | `login.timeoutMs` | `60000` | 登录页打开后等待登录的时长，单位为毫秒，取值为 `1` 到 `2147483647` | `ZHIHU_LOGIN_TIMEOUT_MS` |
 | `pageCache.maxPages` | `8` | 每个服务实例同时打开的页面上限，包含操作中和待续读的空闲页，须为正整数。达到上限时回收最久未使用的空闲页，所有页面都在使用时，需新开页的请求等待 | `ZHIHU_MAX_PAGES` |
-| `pageCache.idleTtlMs` | `300000` | 待续读页面空闲多久后关闭，单位为毫秒，取值为 `1` 到 `2147483647` | `ZHIHU_PAGE_IDLE_TTL_MS` |
+| `pageCache.idleTtlMs` | `120000`（2 分钟） | 待续读页面空闲多久后关闭，单位为毫秒，取值为 `1` 到 `2147483647` | `ZHIHU_PAGE_IDLE_TTL_MS` |
 | `pageCache.taskTimeoutSeconds` | `60` | 浏览器任务从提交给页面池开始的总时限，单位为秒，取值为 `0.001` 到 `2147483.647`。等待配额、创建页面、等待同一页面和执行共用这段时间 | `ZHIHU_BROWSER_TASK_TIMEOUT_SECONDS` |
 
 配置优先级为 **环境变量 > JSON 文件 > 内置默认值**。JSON 中的相对快照路径以配置文件所在目录为基准。通过 `ZHIHU_CONFIG` 显式指定的文件需要存在。

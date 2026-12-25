@@ -31,6 +31,7 @@ test("a partial configuration uses defaults and accepts environment overrides", 
   }));
   const config = loadConfig({ ...env, ZHIHU_HTTP_PORT: "3002" });
   assert.equal(config.login.timeoutMs, 90_000);
+  assert.equal(config.pageCache.idleTtlMs, 120_000);
   assert.equal(config.pageCache.maxPages, 12);
   assert.equal(config.pageCache.taskTimeoutSeconds, 45);
   assert.equal(loadConfig({ ...env, ZHIHU_MAX_PAGES: "4" }).pageCache.maxPages, 4);
