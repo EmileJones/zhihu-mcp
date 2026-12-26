@@ -12,12 +12,16 @@ import { QuestionPage } from "./impl/question-page.js";
 import { SearchPage } from "./impl/search-page.js";
 import { SignInPage } from "./impl/sign-in-page.js";
 
+type TabLifecycle =
+  | { status: "new" }
+  | { status: "opening"; ready: Promise<string> }
+  | { status: "open"; id: string }
+  | { status: "closing"; done: Promise<void> }
+  | { status: "closed" };
+
 export class ZhihuTab {
-  private lifecycle: "new" | "opening" | "open" | "closing" | "closed" = "new";
-  private opening?: Promise<string>;
-  private closing?: Promise<void>;
-  #page?: Page;
-  private state?: PageState;
+  private lifecycle: TabLifecycle = { status: "new" };
+  #document?: { page: Page; state: PageState };
   private current?: { owner: ZhihuPage; revision: number };
   private pending: Promise<unknown> = Promise.resolve();
 
@@ -28,55 +32,63 @@ export class ZhihuTab {
   ) {}
 
   get status() {
-    return this.lifecycle;
+    return this.lifecycle.status;
   }
 
   open(): Promise<string> {
-    if (this.opening && (this.lifecycle === "opening" || this.lifecycle === "open")) return this.opening;
-    if (this.lifecycle !== "new") return Promise.reject(this.unavailable());
-    this.lifecycle = "opening";
-    this.opening = Promise.resolve()
+    const lifecycle = this.lifecycle;
+    if (lifecycle.status === "open") return Promise.resolve(lifecycle.id);
+    if (lifecycle.status === "opening") return lifecycle.ready;
+    if (lifecycle.status !== "new") return Promise.reject(this.unavailable());
+    const ready = Promise.resolve()
       .then(() => this.session.createPage(() => this.markClosed(), this.options))
       .then(id => {
-        if (this.lifecycle === "opening") this.lifecycle = "open";
+        if (this.status === "opening") this.lifecycle = { status: "open", id };
         return id;
       }, error => {
-        this.lifecycle = "closed";
+        if (this.status === "opening") this.lifecycle = { status: "closed" };
         throw error;
       });
-    return this.opening;
+    this.lifecycle = { status: "opening", ready };
+    return ready;
   }
 
   close(): Promise<void> {
-    if (this.closing) return this.closing;
-    if (this.lifecycle === "closed") return Promise.resolve();
-    this.lifecycle = "closing";
-    this.closing = Promise.resolve().then(async () => {
-      const id = await this.opening?.catch(() => undefined);
-      if (id !== undefined && this.lifecycle !== "closed") await this.session.closePage(id);
+    const lifecycle = this.lifecycle;
+    if (lifecycle.status === "closing") return lifecycle.done;
+    if (lifecycle.status === "closed") return Promise.resolve();
+    if (lifecycle.status === "new") {
       this.markClosed();
-    }).catch(error => {
-      if (this.lifecycle !== "closed") this.lifecycle = "open";
-      this.closing = undefined;
-      throw error;
+      return Promise.resolve();
+    }
+    const ready = lifecycle.status === "opening" ? lifecycle.ready : Promise.resolve(lifecycle.id);
+    const done = ready.catch(() => undefined).then(async id => {
+      if (id !== undefined && this.status !== "closed") {
+        try {
+          await this.session.closePage(id);
+        } catch (error) {
+          if (this.status === "closing") this.lifecycle = { status: "open", id };
+          throw error;
+        }
+      }
+      this.markClosed();
     });
-    return this.closing;
+    this.lifecycle = { status: "closing", done };
+    return done;
   }
 
   async execute<T>(task: (tab: ZhihuTabPages) => Promise<T>, timeoutSeconds?: number): Promise<T> {
-    if (this.lifecycle !== "open" || !this.opening) throw this.unavailable();
-    const id = await this.opening;
-    if (this.status !== "open") throw this.unavailable();
-    return this.session.withPage(id, (page, state) => {
-      if (this.lifecycle !== "open" || page.isClosed()) throw this.unavailable();
-      this.#page = page;
-      this.state = state;
+    const lifecycle = this.lifecycle;
+    if (lifecycle.status !== "open") throw this.unavailable();
+    return this.session.withPage(lifecycle.id, (page, state) => {
+      if (this.status !== "open" || page.isClosed()) throw this.unavailable();
+      this.#document = { page, state };
       return task(this);
     }, timeoutSeconds);
   }
 
   get revision(): number {
-    return this.state?.revision ?? 0;
+    return this.#document?.state.revision ?? 0;
   }
 
   home(): ZhihuHomePage {
@@ -106,7 +118,7 @@ export class ZhihuTab {
   }
 
   isCurrent(owner: ZhihuPage): boolean {
-    return this.lifecycle === "open" && this.#page !== undefined && !this.#page.isClosed() &&
+    return this.status === "open" && this.#document !== undefined && !this.#document.page.isClosed() &&
       this.current?.owner === owner && this.current.revision === this.revision;
   }
 
@@ -141,6 +153,7 @@ export class ZhihuTab {
       if (from) this.assertCurrent(from);
       this.current = undefined;
       const result = await action(page);
+      this.requirePage();
       this.current = { owner: next, revision: this.revision };
       return result;
     });
@@ -162,15 +175,16 @@ export class ZhihuTab {
   }
 
   private requirePage(): Page {
-    if (this.lifecycle !== "open" || !this.#page || this.#page.isClosed()) throw this.unavailable();
-    return this.#page;
+    const page = this.#document?.page;
+    if (this.status !== "open" || !page || page.isClosed()) throw this.unavailable();
+    return page;
   }
 
   private markClosed(): void {
-    if (this.lifecycle === "closed") return;
-    this.lifecycle = "closed";
+    if (this.status === "closed") return;
+    this.lifecycle = { status: "closed" };
     this.current = undefined;
-    this.#page = undefined;
+    this.#document = undefined;
     this.onClose?.();
   }
 

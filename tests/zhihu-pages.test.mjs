@@ -107,6 +107,26 @@ test("a browser-initiated close updates the tab and frees its pool slot", async 
   }
 });
 
+test("closing a tab during creation waits for the browser page and closes it once", async () => {
+  const creation = Promise.withResolvers();
+  const closed = [];
+  const tab = new ZhihuTab({
+    createPage: () => creation.promise,
+    async closePage(id) { closed.push(id); },
+  });
+
+  const opening = tab.open();
+  assert.equal(tab.open(), opening);
+  const closing = tab.close();
+  assert.equal(tab.status, "closing");
+  assert.equal(tab.close(), closing);
+  creation.resolve("1");
+  await Promise.all([opening, closing]);
+
+  assert.equal(tab.status, "closed");
+  assert.deepEqual(closed, ["1"]);
+});
+
 test("the client reuses cached pages and evicts the least recently used idle page", async () => {
   const browser = fakeBrowser();
   const client = new PlaywrightZhihuClient(browser, loadConfig({ ZHIHU_MAX_PAGES: "2" }));
