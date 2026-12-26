@@ -50,7 +50,15 @@ function fakeBrowser({ beforeCreate, beforeVisit } = {}) {
 test("a tab rejects callbacks from replaced pages and actions interrupted by navigation", async () => {
   const page = { isClosed: () => false };
   const state = { revision: 0 };
-  const tab = new ZhihuTab(page, state);
+  const tab = new ZhihuTab({
+    async createPage() { return "1"; },
+    async withPage(_id, task) { return task(page, state); },
+    async closePage() {},
+  });
+  assert.equal(tab.status, "new");
+  await tab.open();
+  assert.equal(tab.status, "open");
+  await tab.execute(async () => {});
   const home = tab.home();
   const answer = tab.answer({ questionId: "123", answerId: "456" });
   await tab.navigate(home, async () => state.revision++);
@@ -73,6 +81,30 @@ test("a tab rejects callbacks from replaced pages and actions interrupted by nav
   await assert.rejects(tab.run(answer, async () => state.revision++), { code: "browser_unavailable" });
   await tab.navigate(home, async () => state.revision++);
   assert.equal(await tab.run(home, async nativePage => nativePage === page), true);
+  const closing = tab.close();
+  assert.equal(tab.status, "closing");
+  assert.equal(tab.close(), closing);
+  await assert.rejects(tab.execute(async () => assert.fail("closing tab ran a task")), { code: "browser_unavailable" });
+  await closing;
+  assert.equal(tab.status, "closed");
+  await assert.rejects(tab.open(), { code: "browser_unavailable" });
+  await assert.rejects(tab.run(home, async () => assert.fail("closed tab ran a callback")), { code: "browser_unavailable" });
+});
+
+test("a browser-initiated close updates the tab and frees its pool slot", async () => {
+  const browser = fakeBrowser();
+  const pool = new BrowserTabPool(browser, loadConfig({ ZHIHU_MAX_PAGES: "1" }).pageCache);
+  try {
+    const first = await pool.acquire("first", true);
+    const id = await first.ready;
+    const next = pool.acquire("next", true);
+    await browser.closePage(id);
+    assert.equal(first.tab.status, "closed");
+    assert.notEqual(await (await next).ready, id);
+    assert.equal(browser.peak, 1);
+  } finally {
+    await pool.close();
+  }
 });
 
 test("the client reuses cached pages and evicts the least recently used idle page", async () => {
@@ -173,13 +205,14 @@ test("expired page capacity requests are removed before the current lease is rel
   const cache = new BrowserTabPool(browser, loadConfig({ ZHIHU_MAX_PAGES: "1" }).pageCache);
   try {
     const active = await cache.acquire("active", true);
-    assert.equal(await active.id, "1");
+    assert.equal(await active.ready, "1");
     const expired = cache.acquire("expired", true, 0.03);
     const next = cache.acquire("next", true);
     await assert.rejects(expired, { code: "request_timeout" });
     assert.deepEqual(browser.closed, []);
     await cache.release("active", active, false);
-    assert.equal(await (await next).id, "2");
+    assert.equal(active.tab.status, "closed");
+    assert.equal(await (await next).ready, "2");
   } finally {
     await cache.close();
   }

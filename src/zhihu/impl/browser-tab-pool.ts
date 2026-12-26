@@ -1,16 +1,17 @@
 import { checkDeadline, remainingTime, requestTimeout, type PageSession } from "./browser/index.js";
 import { ZhihuError } from "../error/index.js";
 import type { ZhihuClientOptions } from "../entity/client-options.js";
+import { ZhihuTab } from "./pages/zhihu-tab.js";
 
 export type BrowserTabLease<Data> = {
-  readonly id: Promise<string>;
+  readonly ready: Promise<string>;
+  readonly tab: ZhihuTab;
   readonly data: Partial<Data>;
 };
 
 type Slot<Data> = BrowserTabLease<Data> & {
   active: number;
   timer?: ReturnType<typeof setTimeout>;
-  closing?: Promise<void>;
 };
 
 type Request<Key, Data> = {
@@ -29,7 +30,7 @@ export class BrowserTabPool<Key, Data> {
   private closing?: Promise<void>;
 
   constructor(
-    private readonly browser: Pick<PageSession, "createPage" | "closePage">,
+    private readonly browser: PageSession,
     private readonly config: ZhihuClientOptions["pageCache"],
   ) {}
 
@@ -79,7 +80,7 @@ export class BrowserTabPool<Key, Data> {
         this.remove(request);
         request.reject(new ZhihuError("browser_unavailable", "Zhihu client is closing"));
       }
-      await Promise.allSettled([...this.slots].map(([key, slot]) => slot.closing ?? this.closeSlot(key, slot)));
+      await Promise.allSettled([...this.slots].map(([key, slot]) => this.closeSlot(key, slot)));
       this.slots.clear();
       this.idle.clear();
     });
@@ -95,14 +96,14 @@ export class BrowserTabPool<Key, Data> {
         continue;
       }
       let slot = this.slots.get(request.key);
-      if (slot?.closing) return;
+      if (slot?.tab.status === "closing") return;
       if (slot && slot.active === 0 && !this.idle.has(request.key)) {
         if (!request.create) slot = undefined;
         else return;
       }
       if (!slot && request.create) {
         if (this.slots.size >= this.config.maxPages) {
-          if ([...this.slots.values()].some(page => page.closing)) return;
+          if ([...this.slots.values()].some(page => page.tab.status === "closing")) return;
           const oldest = this.idle.entries().next().value;
           if (oldest) {
             void this.closeSlot(...oldest).catch(error => {
@@ -130,10 +131,12 @@ export class BrowserTabPool<Key, Data> {
   }
 
   private createSlot(key: Key): Slot<Data> {
+    const tab = new ZhihuTab(this.browser, { blockMedia: true }, () => this.forget(key, slot));
     const slot: Slot<Data> = {
       active: 0,
       data: {},
-      id: Promise.resolve().then(() => this.browser.createPage(() => this.forget(key, slot), { blockMedia: true })).catch(error => {
+      tab,
+      ready: tab.open().catch(error => {
         this.forget(key, slot);
         throw error;
       }),
@@ -144,7 +147,7 @@ export class BrowserTabPool<Key, Data> {
 
   private scheduleExpiry(key: Key, slot: Slot<Data>): void {
     slot.timer = setTimeout(() => {
-      if (this.slots.get(key) === slot && slot.active === 0 && !slot.closing) {
+      if (this.slots.get(key) === slot && slot.active === 0 && slot.tab.status !== "closing") {
         void this.closeSlot(key, slot).catch(() => this.dispatch());
       }
     }, this.config.idleTtlMs);
@@ -153,14 +156,10 @@ export class BrowserTabPool<Key, Data> {
 
   private closeSlot(key: Key, slot: Slot<Data>): Promise<void> {
     clearTimeout(slot.timer);
-    slot.closing = slot.id.then(id => this.browser.closePage(id)).then(() => {
-      this.forget(key, slot);
-    }).catch(error => {
-      slot.closing = undefined;
+    return slot.tab.close().catch(error => {
       if (this.slots.get(key) === slot && !this.closing) this.scheduleExpiry(key, slot);
       throw error;
     });
-    return slot.closing;
   }
 
   private forget(key: Key, slot: Slot<Data>): void {

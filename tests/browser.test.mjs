@@ -15,7 +15,7 @@ import { test } from "node:test";
 import { BrowserSession } from "../dist/zhihu/impl/browser/index.js";
 import { loadConfig } from "../dist/config.js";
 import { createQrImageOutput, writeTerminalQrCode } from "../dist/app/qr-output.js";
-import { withZhihuTab } from "../dist/zhihu/impl/pages/zhihu-tab.js";
+import { ZhihuTab } from "../dist/zhihu/impl/pages/zhihu-tab.js";
 import { createMcpServer, createZhihuTools } from "../dist/mcp/index.js";
 import { PlaywrightZhihuClient } from "../dist/zhihu/impl/playwright-zhihu-client.js";
 import { loginInBrowser, loginWithQrCode } from "../dist/zhihu/index.js";
@@ -593,9 +593,10 @@ test("home hands its work page to the same answer page used for direct reads", {
   timeout: 20_000,
 }, async () => {
   const session = await BrowserSession.launch(undefined, false);
+  const tab = new ZhihuTab(session);
   const visited = [];
   try {
-    const pageId = await session.createPage();
+    const pageId = await tab.open();
     await session.withPage(pageId, page => page.context().route("**/*", route => {
       const url = new URL(route.request().url());
       if (url.origin !== origin) return route.abort();
@@ -609,7 +610,7 @@ test("home hands its work page to the same answer page used for direct reads", {
       return serveFixture(route, []);
     }));
     const timeout = 1_000;
-    await withZhihuTab(session, pageId, undefined, async work => {
+    await tab.execute(async work => {
       const home = await work.home().open(timeout);
       assert.equal(await home.waitForAccountMenu(timeout), true);
       const recommended = await home.openFirstRecommendation(timeout);

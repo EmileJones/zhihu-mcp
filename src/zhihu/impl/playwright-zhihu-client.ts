@@ -13,10 +13,10 @@ import { downloadImage } from "./utils/download-image.js";
 import { inspectLogin, loginCheckFailure } from "./login-diagnostics.js";
 import { runZhihuLogin } from "./login.js";
 import { emptyPage, pageStop } from "./utils/pagination.js";
-import { withZhihuTab, type ZhihuTabBinding, type ZhihuTabPages } from "./pages/zhihu-tab.js";
+import { ZhihuTab, type ZhihuTabPages } from "./pages/zhihu-tab.js";
 
 type TabKey = string | symbol;
-type TabQueryState = ZhihuTabBinding & {
+type TabQueryState = {
   finished?: boolean;
   search?: ZhihuSearchPage;
   question?: ZhihuQuestionPage;
@@ -214,13 +214,12 @@ export class PlaywrightZhihuClient implements ZhihuClient {
     let pageReady = false;
     let timedOut = false;
     try {
-      const id = await beforeDeadline(entry.id, deadlineMs);
+      await beforeDeadline(entry.ready, deadlineMs);
       this.tabs.checkOpen();
       checkDeadline(deadlineMs);
       pageReady = true;
       const remainingSeconds = (deadlineMs - performance.now()) / 1_000;
-      return await withZhihuTab(this.browser, id, remainingSeconds,
-        tab => task(tab, entry.data, deadlineMs), entry.data);
+      return await entry.tab.execute(tab => task(tab, entry.data, deadlineMs), remainingSeconds);
     } catch (error) {
       timedOut = (error instanceof BrowserError || error instanceof ZhihuError) && error.code === "request_timeout";
       throw error;
@@ -256,11 +255,12 @@ export async function openHomeForManualCheck({ storageStatePath, signal, onNavig
   const browser = await BrowserSession.launch(storageStatePath, true);
   const finished = Promise.withResolvers<void>();
   const stop = () => finished.resolve();
+  const tab = new ZhihuTab(browser, undefined, stop);
   signal?.addEventListener("abort", stop, { once: true });
   try {
     if (signal?.aborted) return;
-    const pageId = await browser.createPage(stop);
-    const navigation = withZhihuTab(browser, pageId, undefined, tab => tab.home().openForManualCheck(20_000))
+    await tab.open();
+    const navigation = tab.execute(work => work.home().openForManualCheck(20_000))
       .catch(() => undefined)
       .then(status => {
         if (!signal?.aborted) onNavigation?.(status);

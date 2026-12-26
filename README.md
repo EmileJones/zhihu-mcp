@@ -291,6 +291,6 @@ src/
 
 六个页面的接口集中在 [pages/page.ts](src/zhihu/impl/pages/page.ts)，供 Playwright 客户端实现内部使用。查看具体页面的操作可以从 `pages/impl/` 下对应的页面类入手。`ZhihuPage` 定义页面标识和打开方法，各页面接口列出自己的业务方法、参数和结果。页面对象通过 `ZhihuTab.run()` 在当前页面上操作，通过 `ZhihuTab.navigate()` 打开或切换页面。标签页在回调前后检查页面状态，原生 Playwright `Page` 只在回调中提供。登录探测允许同一登录流程跨文档跳转。
 
-`BrowserSession` 管 Chromium 会话，`BrowserTabPool` 管标签页的容量和租用，`CompletedListCache` 保存已经读完的查询结果。已部署的 `pageCache` 配置及环境变量继续适用。
+`BrowserSession` 管 Chromium 会话，`BrowserTabPool` 管标签页的容量、租用和空闲淘汰。`ZhihuTab.open()` 和 `ZhihuTab.close()` 管理单个标签页的生命周期。池子淘汰时调用 `close()`，浏览器主动关页时也会更新标签页状态并释放槽位。关闭中的标签页拒绝新的浏览器操作。`CompletedListCache` 保存已经读完的查询结果，供标签页释放后继续读取。
 
 页面类将提取到的图片映射到各自的结果字段，比如搜索页的 `titleImages` 和问题页的 `detailImages`。共享的富文本解析工具提取图片编号和 URL，`viewImage()` 通过 `utils/download-image.ts` 下载指定 URL 的图片。

@@ -1,5 +1,5 @@
 import type { Cookie, Page } from "playwright";
-import type { PageSession, PageState } from "../browser/index.js";
+import type { PageOptions, PageSession, PageState } from "../browser/index.js";
 import type { GetAnswerInput } from "../../entity/answer.js";
 import type {
   ZhihuAnswerPage, ZhihuArticlePage, ZhihuHomePage, ZhihuPage, ZhihuQuestionPage, ZhihuSearchPage, ZhihuSignInPage,
@@ -13,16 +13,70 @@ import { SearchPage } from "./impl/search-page.js";
 import { SignInPage } from "./impl/sign-in-page.js";
 
 export class ZhihuTab {
-  readonly #page: Page;
+  private lifecycle: "new" | "opening" | "open" | "closing" | "closed" = "new";
+  private opening?: Promise<string>;
+  private closing?: Promise<void>;
+  #page?: Page;
+  private state?: PageState;
   private current?: { owner: ZhihuPage; revision: number };
   private pending: Promise<unknown> = Promise.resolve();
 
-  constructor(page: Page, private readonly state: PageState) {
-    this.#page = page;
+  constructor(
+    private readonly session: PageSession,
+    private readonly options?: PageOptions,
+    private readonly onClose?: () => void,
+  ) {}
+
+  get status() {
+    return this.lifecycle;
+  }
+
+  open(): Promise<string> {
+    if (this.opening && (this.lifecycle === "opening" || this.lifecycle === "open")) return this.opening;
+    if (this.lifecycle !== "new") return Promise.reject(this.unavailable());
+    this.lifecycle = "opening";
+    this.opening = Promise.resolve()
+      .then(() => this.session.createPage(() => this.markClosed(), this.options))
+      .then(id => {
+        if (this.lifecycle === "opening") this.lifecycle = "open";
+        return id;
+      }, error => {
+        this.lifecycle = "closed";
+        throw error;
+      });
+    return this.opening;
+  }
+
+  close(): Promise<void> {
+    if (this.closing) return this.closing;
+    if (this.lifecycle === "closed") return Promise.resolve();
+    this.lifecycle = "closing";
+    this.closing = Promise.resolve().then(async () => {
+      const id = await this.opening?.catch(() => undefined);
+      if (id !== undefined && this.lifecycle !== "closed") await this.session.closePage(id);
+      this.markClosed();
+    }).catch(error => {
+      if (this.lifecycle !== "closed") this.lifecycle = "open";
+      this.closing = undefined;
+      throw error;
+    });
+    return this.closing;
+  }
+
+  async execute<T>(task: (tab: ZhihuTabPages) => Promise<T>, timeoutSeconds?: number): Promise<T> {
+    if (this.lifecycle !== "open" || !this.opening) throw this.unavailable();
+    const id = await this.opening;
+    if (this.status !== "open") throw this.unavailable();
+    return this.session.withPage(id, (page, state) => {
+      if (this.lifecycle !== "open" || page.isClosed()) throw this.unavailable();
+      this.#page = page;
+      this.state = state;
+      return task(this);
+    }, timeoutSeconds);
   }
 
   get revision(): number {
-    return this.state.revision;
+    return this.state?.revision ?? 0;
   }
 
   home(): ZhihuHomePage {
@@ -52,13 +106,15 @@ export class ZhihuTab {
   }
 
   isCurrent(owner: ZhihuPage): boolean {
-    return this.current?.owner === owner && this.current.revision === this.revision && !this.#page.isClosed();
+    return this.lifecycle === "open" && this.#page !== undefined && !this.#page.isClosed() &&
+      this.current?.owner === owner && this.current.revision === this.revision;
   }
 
   run<T>(owner: ZhihuPage, action: (page: Page) => Promise<T>): Promise<T> {
     return this.enqueue(async () => {
+      const page = this.requirePage();
       this.assertCurrent(owner);
-      const result = await action(this.#page);
+      const result = await action(page);
       this.assertCurrent(owner);
       return result;
     });
@@ -67,27 +123,24 @@ export class ZhihuTab {
   // Sign-in observes redirects within the same login flow.
   runDuringSignIn<T>(owner: ZhihuSignInPage, action: (page: Page) => Promise<T>): Promise<T> {
     return this.enqueue(async () => {
+      const page = this.requirePage();
       this.assertOwner(owner);
-      const result = await action(this.#page);
+      const result = await action(page);
       this.assertOwner(owner);
       return result;
     });
   }
 
   readCookies(origin: string): Promise<Cookie[]> {
-    return this.enqueue(() => {
-      this.assertOpen();
-      return this.#page.context().cookies(origin);
-    });
+    return this.enqueue(() => this.requirePage().context().cookies(origin));
   }
 
   navigate<T>(next: ZhihuPage, action: (page: Page) => Promise<T>, from?: ZhihuPage): Promise<T> {
     return this.enqueue(async () => {
+      const page = this.requirePage();
       if (from) this.assertCurrent(from);
-      else this.assertOpen();
       this.current = undefined;
-      const result = await action(this.#page);
-      this.assertOpen();
+      const result = await action(page);
       this.current = { owner: next, revision: this.revision };
       return result;
     });
@@ -104,21 +157,26 @@ export class ZhihuTab {
   }
 
   private assertOwner(owner: ZhihuPage): void {
-    this.assertOpen();
+    this.requirePage();
     if (this.current?.owner !== owner) throw new ZhihuError("browser_unavailable", "The Zhihu page is no longer active");
   }
 
-  private assertOpen(): void {
-    if (this.#page.isClosed()) throw new ZhihuError("browser_unavailable", "The browser tab was closed");
+  private requirePage(): Page {
+    if (this.lifecycle !== "open" || !this.#page || this.#page.isClosed()) throw this.unavailable();
+    return this.#page;
+  }
+
+  private markClosed(): void {
+    if (this.lifecycle === "closed") return;
+    this.lifecycle = "closed";
+    this.current = undefined;
+    this.#page = undefined;
+    this.onClose?.();
+  }
+
+  private unavailable(): ZhihuError {
+    return new ZhihuError("browser_unavailable", "The Zhihu tab is not open");
   }
 }
 
 export type ZhihuTabPages = Pick<ZhihuTab, "home" | "signIn" | "question" | "answer">;
-export type ZhihuTabBinding = { tab?: ZhihuTabPages };
-
-export function withZhihuTab<T>(
-  session: Pick<PageSession, "withPage">, id: string, timeoutSeconds: number | undefined,
-  task: (tab: ZhihuTabPages) => Promise<T>, binding: ZhihuTabBinding = {},
-): Promise<T> {
-  return session.withPage(id, (page, state) => task(binding.tab ??= new ZhihuTab(page, state)), timeoutSeconds);
-}
