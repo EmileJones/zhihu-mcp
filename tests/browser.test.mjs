@@ -12,14 +12,12 @@ import jsQR from "jsqr";
 import { PNG } from "pngjs";
 import { toBuffer } from "qrcode";
 import { test } from "node:test";
-import { BrowserSession } from "../dist/browser/session.js";
-import { loadConfig } from "../dist/config/load.js";
-import { createQrCodeDisplay, createQrCodeImage } from "../dist/login/qrcode.js";
-import { waitForZhihuLogin } from "../dist/login/session.js";
-import { withZhihuPage } from "../dist/zhihu/pages/work-page.js";
-import { createMcpServer } from "../dist/mcp/server.js";
-import { BrowserZhihuClient } from "../dist/zhihu/browser-client.js";
-import { ZhihuMcpClient } from "../dist/zhihu/mcp-client.js";
+import { BrowserSession } from "../dist/zhihu/browser/index.js";
+import { loadConfig } from "../dist/config.js";
+import { createQrImageOutput, writeTerminalQrCode } from "../dist/app/qr-output.js";
+import { withZhihuPage } from "../dist/zhihu/work-page.js";
+import { createMcpServer, createZhihuTools } from "../dist/mcp/index.js";
+import { ZhihuClient } from "../dist/zhihu/index.js";
 
 const origin = "https://www.zhihu.com";
 const questionId = "2099463451399796522";
@@ -261,9 +259,9 @@ test("MCP reports a running browser task timeout before releasing the page slot"
     withPage: session.withPage.bind(session),
     closePage: session.closePage.bind(session),
   };
-  const operations = new BrowserZhihuClient(browser,
+  const operations = new ZhihuClient(browser,
     loadConfig({ ZHIHU_MAX_PAGES: "1", ZHIHU_BROWSER_TASK_TIMEOUT_SECONDS: "1" }));
-  const server = createMcpServer([new ZhihuMcpClient(operations)]);
+  const server = createMcpServer([createZhihuTools(operations)]);
   const client = new Client({ name: "test", version: "1" });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   try {
@@ -298,7 +296,7 @@ test("login diagnostics require readable data from the first recommendation", {
 }, async () => {
   const session = await BrowserSession.launch(undefined, false);
   const config = loadConfig({ ZHIHU_MAX_PAGES: "1" });
-  const operations = new BrowserZhihuClient(session, {
+  const operations = new ZhihuClient(session, {
     ...config, browser: { ...config.browser, responseTimeoutMs: 1_000 },
   });
   const visited = [];
@@ -375,102 +373,118 @@ test("login diagnostics require readable data from the first recommendation", {
   }
 });
 
-test("login detection waits for a session cookie and a normal Zhihu page", {
+test("login saves a snapshot only after reaching a normal Zhihu page with a session cookie", {
   skip: process.env.ZHIHU_TEST_BROWSER !== "1",
   timeout: 20_000,
-}, async () => {
-  const session = await BrowserSession.launch(undefined, false);
-  try {
-    const pageId = await session.createPage();
-    await session.withPage(pageId, page => page.route(`${origin}/**`, route => route.fulfill({
+}, async t => {
+  const output = await mkdtemp(join(tmpdir(), "zhihu-login-test-"));
+  t.after(() => rm(output, { recursive: true, force: true }));
+  const storageStatePath = join(output, "storage-state.json");
+  const existing = '{"cookies":[],"origins":[]}';
+  await writeFile(storageStatePath, existing);
+
+  for (const scenario of ["cancel", "timeout", "success"]) {
+    const session = await BrowserSession.launch(undefined, false);
+    const setupId = await session.createPage();
+    const context = await session.withPage(setupId, async page => page.context());
+    await context.addCookies([{ name: "z_c0", value: "fixture", url: origin }]);
+    const destination = scenario === "success" ? "/" : "/captcha";
+    await context.route(`${origin}/signin`, route => route.fulfill({
       contentType: "text/html",
-      body: "<title>知乎</title>",
-      headers: new URL(route.request().url()).pathname === "/signin"
-        ? { "set-cookie": "z_c0=fixture; Path=/; HttpOnly; Secure" }
-        : {},
-    })));
-
-    for (const path of ["/", "/signin", "/captcha"]) {
-      await session.withPage(pageId, page => page.goto(`${origin}${path}`));
-      await assert.rejects(waitForZhihuLogin(session, pageId, AbortSignal.timeout(100)), { name: "AbortError" });
+      body: `<title>知乎</title><script>history.replaceState(null, "", ${JSON.stringify(destination)})</script>`,
+    }));
+    const launch = t.mock.method(BrowserSession, "launch", async (snapshot, headed) => {
+      assert.equal(snapshot, undefined);
+      assert.equal(headed, true);
+      return session;
+    });
+    const signal = scenario === "cancel" ? AbortSignal.timeout(250) : undefined;
+    try {
+      const timeoutMs = scenario === "success" ? 2_000 : 250;
+      const login = ZhihuClient.loginInBrowser({ storageStatePath, timeoutMs, signal });
+      if (scenario === "success") {
+        await login;
+        const state = JSON.parse(await readFile(storageStatePath, "utf8"));
+        assert.equal(state.cookies.find(cookie => cookie.name === "z_c0")?.value, "fixture");
+      } else {
+        await assert.rejects(login, scenario === "cancel" ? { name: "TimeoutError" } : { code: "request_timeout" });
+        assert.equal(await readFile(storageStatePath, "utf8"), existing);
+      }
+      assert.equal(context.pages().length, 0);
+    } finally {
+      launch.mock.restore();
+      await session.close();
     }
-
-    await session.withPage(pageId, page => page.goto(origin));
-    await waitForZhihuLogin(session, pageId, AbortSignal.timeout(1_000));
-  } finally {
-    await session.close();
   }
 });
 
-test("login renders each new browser QR code once in the terminal and as a temporary PNG", {
+test("QR login publishes each refreshed PNG once and the app renders and removes its output", {
   skip: process.env.ZHIHU_TEST_BROWSER !== "1",
   timeout: 20_000,
 }, async t => {
   const output = await mkdtemp(join(tmpdir(), "zhihu-image-test-"));
   t.after(() => rm(output, { recursive: true, force: true }));
-  const paths = [];
-  const image = await createQrCodeImage(message => {
-    assert.match(message, /^QR_CODE_PATH=/);
-    paths.push(message.slice("QR_CODE_PATH=".length));
-  }, output);
-  t.after(() => image.close());
+  const image = await createQrImageOutput(output);
+  const storageStatePath = join(output, "storage-state.json");
   const session = await BrowserSession.launch(undefined, false);
+  const setupId = await session.createPage();
+  const context = await session.withPage(setupId, async page => page.context());
+  const firstQr = (await toBuffer("fixture-qr-first")).toString("base64");
+  const secondQr = (await toBuffer("fixture-qr-second")).toString("base64");
+  await context.route(`${origin}/**`, route => route.fulfill({
+    contentType: "text/html",
+    body: `<canvas class="Qrcode-qrcode"></canvas><script>
+      async function draw(encoded) {
+        const image = new Image();
+        image.src = "data:image/png;base64," + encoded;
+        await image.decode();
+        const canvas = document.querySelector("canvas");
+        canvas.width = canvas.height = image.width;
+        canvas.getContext("2d").drawImage(image, 0, 0);
+      }
+      draw("${firstQr}");
+      setTimeout(() => draw("${secondQr}"), 2400);
+    </script>`,
+  }));
+  t.mock.method(BrowserSession, "launch", async (snapshot, headed) => {
+    assert.equal(snapshot, undefined);
+    assert.equal(headed, false);
+    return session;
+  });
+  const messages = [];
+  t.mock.method(console, "log", message => messages.push(message));
+  const payloads = [];
   try {
-    const pageId = await session.createPage();
-    const imageOrigin = "https://assets.zhihu.com";
-    await session.withPage(pageId, async page => {
-      await page.route(`${imageOrigin}/*.png`, async route => {
-        const name = new URL(route.request().url()).pathname;
-        await route.fulfill({ contentType: "image/png", body: await toBuffer(name) });
-      });
-      await page.route(`${origin}/signin`, route => route.fulfill({
-        contentType: "text/html",
-        body: '<canvas class="Qrcode-qrcode"></canvas>',
-      }));
+    await ZhihuClient.loginWithQrCode({
+      storageStatePath,
+      timeoutMs: 10_000,
+      async onQrCode({ mimeType, data }) {
+        assert.equal(mimeType, "image/png");
+        writeTerminalQrCode(data);
+        await image.write(data);
+        const path = messages.at(-1).replace(/^QR_CODE_PATH=/, "");
+        assert.deepEqual(await readFile(path), data);
+        const png = PNG.sync.read(data);
+        const qr = jsQR(new Uint8ClampedArray(png.data), png.width, png.height);
+        payloads.push(qr?.data);
+        if (qr?.data === "fixture-qr-second") {
+          await context.addCookies([{ name: "z_c0", value: "fixture", url: origin }]);
+          const signInPage = context.pages().find(page => page.url() === `${origin}/signin`);
+          await signInPage.goto(origin);
+        }
+      },
     });
-    const binding = {};
-    const withSignIn = action => withZhihuPage(session, pageId, undefined, work => action(work.signIn()), binding);
-    await withSignIn(signIn => signIn.open(5_000));
-    const messages = [];
-    const display = createQrCodeDisplay(message => messages.push(message));
-    const pending = () => withSignIn(async signIn => {
-      const screenshot = await signIn.captureQrCode();
-      await display(screenshot);
-      await image.onPending(screenshot);
-    });
-    await pending();
-    assert.equal(messages.length, 0);
-    assert.equal(paths.length, 0);
-
-    for (const value of ["fixture-qr-first", "fixture-qr-second"]) {
-      await session.withPage(pageId, page =>
-        page.locator("canvas").evaluate(async (canvas, dataUrl) => {
-          const image = new Image();
-          image.src = dataUrl;
-          await image.decode();
-          canvas.width = image.width;
-          canvas.height = image.height;
-          canvas.getContext("2d").drawImage(image, 0, 0);
-        }, `${imageOrigin}/${value}.png`));
-      await pending();
-      await pending();
-      const png = PNG.sync.read(await readFile(paths.at(-1)));
-      const qr = jsQR(new Uint8ClampedArray(png.data), png.width, png.height);
-      assert.equal(qr?.data, `/${value}.png`);
-    }
-    assert.equal(messages.length, 2);
-    assert.notEqual(messages[0], messages[1]);
-    for (const message of messages) {
+    assert.deepEqual(payloads, ["fixture-qr-first", "fixture-qr-second"]);
+    assert.equal(messages.length, 4);
+    assert.equal(messages[1], messages[3]);
+    for (const message of [messages[0], messages[2]]) {
       assert.match(message, /[█▀▄]/);
       assert.doesNotMatch(message, /fixture-qr/);
     }
-    assert.equal(paths.length, 2);
-    assert.equal(paths[0], paths[1]);
   } finally {
-    await session.close();
+    await Promise.all([session.close(), image.close()]);
   }
-  await image.close();
-  assert.deepEqual(await readdir(output), []);
+  assert.deepEqual(await readdir(output), ["storage-state.json"]);
 });
 
 function document(body, state) {
@@ -557,12 +571,12 @@ test("stdio starts the service with its own Chromium", {
   try {
     const configPath = join(profile, "config.json");
     await writeFile(configPath, JSON.stringify({
-      server: { transport: "stdio" },
+      server: { transport: "http" },
       browser: { profileDir: ".", headed: false },
     }));
     const transport = new StdioClientTransport({
       command: process.execPath,
-      args: ["dist/index.js"],
+      args: ["dist/index.js", "serve", "--transport", "stdio"],
       env: { ...process.env, ZHIHU_CONFIG: configPath },
     });
     await client.connect(transport);
@@ -650,8 +664,8 @@ test("MCP tools expire idle searches and read details after a document reload", 
       });
     });
     await browser.closePage(setupPageId);
-    zhihu = new BrowserZhihuClient(browser, loadConfig({ ZHIHU_PAGE_IDLE_TTL_MS: "1800" }));
-    server = createMcpServer([new ZhihuMcpClient(zhihu)]);
+    zhihu = new ZhihuClient(browser, loadConfig({ ZHIHU_PAGE_IDLE_TTL_MS: "1800" }));
+    server = createMcpServer([createZhihuTools(zhihu)]);
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
     await server.connect(serverTransport);
     await client.connect(clientTransport);

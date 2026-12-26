@@ -1,11 +1,10 @@
 import { readFile } from "node:fs/promises";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { checkStatus } from "../dist/browser/page.js";
-import { CommentPanel } from "../dist/zhihu/operations/comment-panel.js";
-import { Collection, fillPage } from "../dist/zhihu/utils/pagination.js";
+import { checkStatus } from "../dist/zhihu/utils/browser-page.js";
+import { CommentPanel } from "../dist/zhihu/comment-panel.js";
+import { Collection, fillPage, pageStop } from "../dist/zhihu/utils/pagination.js";
 import { htmlToText, parseJson, parseRichText } from "../dist/zhihu/utils/parse.js";
-import { pageStop } from "../dist/zhihu/entity/pagination.js";
 
 test("parsing preserves unsafe integer IDs and text layout", async () => {
   const raw = await readFile(new URL("./fixtures/precision.json", import.meta.url), "utf8");

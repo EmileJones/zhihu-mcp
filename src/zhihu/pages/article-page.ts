@@ -1,11 +1,10 @@
 import type { Response } from "playwright";
-import { visit } from "../../browser/page.js";
-import { ZhihuError } from "../error.js";
+import { articleOrigin } from "../constant/site.js";
+import { visit } from "../utils/browser-page.js";
+import { ZhihuError } from "../error/index.js";
 import { id, record, text } from "../utils/parse.js";
-import { initialState } from "./response.js";
-import type { WorkPage } from "./work-page.js";
-
-export const articleOrigin = "https://zhuanlan.zhihu.com";
+import { initialState } from "../utils/browser-response.js";
+import type { WorkPage } from "../work-page.js";
 
 export class ArticlePage {
   private document?: Response;

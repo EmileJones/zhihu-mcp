@@ -37,3 +37,4 @@ export type CommentReply = z.infer<typeof commentReply>;
 export type RootComment = z.infer<typeof rootComment>;
 export type ListCommentsInput = z.input<typeof listCommentsInput>;
 export type ListRepliesInput = z.input<typeof listRepliesInput>;
+export type CommentSort = z.output<typeof listCommentsInput>["sort"];

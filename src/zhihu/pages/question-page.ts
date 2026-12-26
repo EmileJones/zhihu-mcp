@@ -1,16 +1,17 @@
 import type { Response } from "playwright";
-import { afterResponse, checkPage, checkStatus, scrollPage, visit, zhihuOrigin } from "../../browser/page.js";
-import type { AnswerSummary } from "../entity/answer.js";
-import type { PageQuery, PageResult } from "../entity/pagination.js";
+import { questionPage } from "../constant/pages.js";
+import { zhihuOrigin } from "../constant/site.js";
+import type { AnswerSort, AnswerSummary } from "../entity/answer.js";
+import type { PageQuery, PageResult, PageStopReason } from "../entity/pagination.js";
 import type { QuestionDetail } from "../entity/question.js";
-import { ZhihuError } from "../error.js";
-import { AnswerList, type AnswerBatch, type AnswerSort } from "../operations/answer-list.js";
-import { answerFrom } from "../operations/answer-summary.js";
-import { parseQuestionDetail } from "../operations/question-detail.js";
-import { emptyPage, readPageList } from "../utils/pagination.js";
-import { id, parseJson, record, rows, text, type RecordData } from "../utils/parse.js";
-import { initialState, listPayload, normalizePageTimeout, pageStopFromBrowser } from "./response.js";
-import type { WorkPage } from "./work-page.js";
+import { ZhihuError } from "../error/index.js";
+import { afterResponse, checkPage, checkStatus, scrollPage, visit } from "../utils/browser-page.js";
+import { initialState, listPayload, normalizePageTimeout, pageStopFromBrowser } from "../utils/browser-response.js";
+import { Collection, emptyPage, readPageList } from "../utils/pagination.js";
+import { parseAnswerMetadata } from "../utils/parse-answer-metadata.js";
+import { count, id, parseJson, parseRichText, record, rows, text, type RecordData } from "../utils/parse.js";
+import { questionUrl } from "../utils/urls.js";
+import type { WorkPage } from "../work-page.js";
 
 export class QuestionPage {
   private readonly path: string;
@@ -77,9 +78,9 @@ export class QuestionPage {
         const document = await visit(page, this.path, timeout);
         if (sort === "default") return this.initialAnswers(await initialState(document, timeout));
 
-        await page.getByRole("combobox", { name: "默认排序" }).click({ timeout });
+        await page.getByRole("combobox", { name: questionPage.sortSelectorName }).click({ timeout });
         const response = await afterResponse(page, this.feedsPath, params => params.get("order") === "updated",
-          () => page.getByRole("option", { name: "按时间排序" }).click({ timeout }), timeout);
+          () => page.getByRole("option", { name: questionPage.updatedSortName }).click({ timeout }), timeout);
         return this.answerBatch(response, timeout);
       } finally {
         if (sort === "default") page.off("response", capture);
@@ -105,7 +106,7 @@ export class QuestionPage {
     const items = rows(listing.ids).flatMap(ref => {
       const answerId = id(ref.target);
       const answer = answerId && ref.targetType === "answer"
-        ? answerFrom(record(answers[answerId]), this.questionId) : undefined;
+        ? parseAnswerSummary(record(answers[answerId]), this.questionId) : undefined;
       return answer ? [answer] : [];
     });
     return { items, end: listing.isDrained === true, nextUrl: text(listing.next) };
@@ -132,7 +133,7 @@ export class QuestionPage {
 
   private answerItems(data: RecordData[]): AnswerSummary[] {
     return data.flatMap(row => {
-      const answer = answerFrom(record(row.target), this.questionId);
+      const answer = parseAnswerSummary(record(row.target), this.questionId);
       return answer ? [answer] : [];
     });
   }
@@ -170,4 +171,48 @@ export class QuestionPage {
     }
     return { items: this.answerItems(rows(payload.data)), end: paging.is_end === true, nextUrl: text(paging.next) };
   }
+}
+
+type AnswerBatch = {
+  items: AnswerSummary[];
+  end: boolean;
+  offset?: string;
+  nextUrl?: string;
+};
+
+class AnswerList {
+  readonly results = new Collection<AnswerSummary>(item => item.answerId);
+  readonly offsets = new Set<string>();
+  nextUrl?: string;
+  stop?: PageStopReason;
+
+  constructor(readonly revision: number) {}
+
+  append({ items, end, offset, nextUrl }: AnswerBatch): number {
+    if (offset !== undefined) this.offsets.add(offset);
+    this.results.end = end;
+    this.nextUrl = nextUrl;
+    return this.results.append(items);
+  }
+}
+
+function parseQuestionDetail(state: RecordData, questionId: string): QuestionDetail {
+  const question = record(record(record(state.entities).questions)[questionId]);
+  const title = text(question.title);
+  const answerCount = count(question.answerCount);
+  if (id(question.id) !== questionId || !title || answerCount === undefined) {
+    throw new ZhihuError("unexpected_response", "The target question was missing from the document");
+  }
+  const detail = parseRichText(text(question.detail) ?? "");
+  return {
+    questionId, title, url: questionUrl(questionId),
+    detailText: detail.text, detailImages: detail.images, answerCount,
+  };
+}
+
+function parseAnswerSummary(raw: RecordData, questionId: string): AnswerSummary | undefined {
+  const metadata = parseAnswerMetadata(raw, questionId);
+  if (!metadata) return undefined;
+  const excerpt = parseRichText(text(raw.excerpt) ?? "");
+  return { ...metadata, excerpt: excerpt.text, excerptImages: excerpt.images };
 }

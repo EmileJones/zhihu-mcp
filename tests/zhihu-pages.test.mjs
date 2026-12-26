@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { ZhihuError } from "../dist/browser/page.js";
-import { loadConfig } from "../dist/config/load.js";
-import { BrowserZhihuClient } from "../dist/zhihu/browser-client.js";
+import { ZhihuError } from "../dist/zhihu/error/index.js";
+import { loadConfig } from "../dist/config.js";
+import { ZhihuClient } from "../dist/zhihu/index.js";
 import { PageCache } from "../dist/zhihu/page-cache.js";
 
 function fakeBrowser({ beforeCreate, beforeVisit } = {}) {
@@ -47,7 +47,7 @@ function fakeBrowser({ beforeCreate, beforeVisit } = {}) {
 
 test("the client reuses cached pages and evicts the least recently used idle page", async () => {
   const browser = fakeBrowser();
-  const client = new BrowserZhihuClient(browser, loadConfig({ ZHIHU_MAX_PAGES: "2" }));
+  const client = new ZhihuClient(browser, loadConfig({ ZHIHU_MAX_PAGES: "2" }));
   try {
     await client.searchQuestions({ keyword: "python" });
     await client.listAnswers({ questionId: "123" });
@@ -74,7 +74,7 @@ test("the client queues new keys when busy and reserves only one page per key", 
       await release.promise;
     },
   });
-  const client = new BrowserZhihuClient(browser, loadConfig({ ZHIHU_MAX_PAGES: "1" }));
+  const client = new ZhihuClient(browser, loadConfig({ ZHIHU_MAX_PAGES: "1" }));
   const active = client.searchQuestions({ keyword: "python" });
   try {
     await started.promise;
@@ -99,7 +99,7 @@ test("the client frees the slot after a failed page creation", async () => {
       if (id === "1") throw new Error("Page creation failed");
     },
   });
-  const client = new BrowserZhihuClient(browser, loadConfig({ ZHIHU_MAX_PAGES: "1" }));
+  const client = new ZhihuClient(browser, loadConfig({ ZHIHU_MAX_PAGES: "1" }));
   try {
     const failed = client.searchQuestions({ keyword: "python" });
     const queued = client.listAnswers({ questionId: "123" });
@@ -120,7 +120,7 @@ test("closing the client rejects requests still waiting for a page", async () =>
       await release.promise;
     },
   });
-  const client = new BrowserZhihuClient(browser, loadConfig({ ZHIHU_MAX_PAGES: "1" }));
+  const client = new ZhihuClient(browser, loadConfig({ ZHIHU_MAX_PAGES: "1" }));
   const active = client.searchQuestions({ keyword: "python" });
   try {
     await started.promise;
@@ -164,7 +164,7 @@ test("the client passes only the remaining seconds to page execution after creat
     return originalWithPage.call(this, id, task);
   };
   const config = loadConfig({ ZHIHU_BROWSER_TASK_TIMEOUT_SECONDS: "60" });
-  const client = new BrowserZhihuClient(browser, config);
+  const client = new ZhihuClient(browser, config);
   const start = performance.now();
   const task = client.searchQuestions({ keyword: "python" });
   const afterSubmission = performance.now();

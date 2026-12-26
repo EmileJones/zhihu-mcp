@@ -1,8 +1,8 @@
 # 知乎 MCP
 
-让 MCP 客户端搜索知乎问题、阅读回答正文，并查看评论、楼中楼回复和图片。服务通过 Playwright 驱动 Chromium，默认以无头模式运行，支持 `stdio` 和 Streamable HTTP。七个工具均为只读。
+让 MCP 客户端搜索知乎问题、阅读回答正文，并查看评论、楼中楼回复和图片。服务通过 Playwright 驱动 Chromium，默认以无头模式运行，支持 `stdio` 和 Streamable HTTP。八个工具均为只读。
 
-[快速开始](#快速开始) · [Docker](#docker) · [工具列表](#工具列表) · [可选配置](#4-可选配置)
+[快速开始](#快速开始) · [从 0.4.x 升级](#从-04x-升级) · [Docker](#docker) · [工具列表](#工具列表) · [可选配置](#4-可选配置) · [代码结构](#代码结构)
 
 ## 快速开始
 
@@ -20,17 +20,17 @@ npm run build
 
 ### 2. 登录知乎（必选）
 
-- `npm run login` 打开 Chromium 窗口，在页面中完成登录。
-- `npm run login:qrcode` 在终端显示二维码，用知乎 App 扫码并确认。如果扫码时提示二维码已过期，可按 `Ctrl+C` 后重新运行命令。
-- `npm run login:qrcode:image` 在无头浏览器中生成二维码 PNG，并输出 `QR_CODE_PATH=<绝对路径>`。让执行命令的助手在进程运行期间读取该图片并发给你，再用知乎 App 扫码并确认。二维码更新时，脚本会替换同一文件并再次输出路径。
+- `node dist/index.js login --browser` 打开 Chromium 窗口，在页面中完成登录。
+- `node dist/index.js login --qr terminal` 在终端显示二维码，用知乎 App 扫码并确认。如果扫码时提示二维码已过期，可按 `Ctrl+C` 后重新运行命令。
+- `node dist/index.js login --qr image` 在无头浏览器中生成二维码 PNG，并输出 `QR_CODE_PATH=<绝对路径>`。让执行命令的助手在进程运行期间读取该图片并发给你，再用知乎 App 扫码并确认。二维码更新时，脚本会替换同一文件并再次输出路径。
 
-图片默认写入系统临时目录。也可以指定一个已有的可写目录，例如 `npm run login:qrcode:image -- --output-dir /tmp`。登录成功、超时或取消后，脚本会清理本次生成的图片。
+图片默认写入系统临时目录。也可以指定一个已有的可写目录，例如 `node dist/index.js login --qr image --output-dir /tmp`。登录成功、超时或取消后，脚本会清理本次生成的图片。
 
-连续遇到 `401` 或 `403` 时，可按需运行 `npm run login:check`，或调用无参数 MCP 工具 `zhihu_check_login`。检查不修改登录快照。只有知乎首页显示账号菜单，并能读取第一条推荐帖对应的内容数据，才返回 `logged_in`。缺少会话 Cookie、跳到登录页或收到 `401` 时返回 `login_required`；遇到安全验证页返回 `verification_required`。普通 `403` 返回 `access_restricted`，不能据此判断登录过期或账号异常。找不到帖子或无法验证内容时返回 `unknown`。脚本输出 JSON，只有确认登录时退出码为 `0`。
+连续遇到 `401` 或 `403` 时，可按需运行 `node dist/index.js login-check`，或调用无参数 MCP 工具 `zhihu_check_login`。检查不修改登录快照。只有知乎首页显示账号菜单，并能读取第一条推荐帖对应的内容数据，才返回 `logged_in`。缺少会话 Cookie、跳到登录页或收到 `401` 时返回 `login_required`；遇到安全验证页返回 `verification_required`。普通 `403` 返回 `access_restricted`，不能据此判断登录过期或账号异常。找不到帖子或无法验证内容时返回 `unknown`。脚本输出 JSON，只有确认登录时退出码为 `0`。
 
 推荐帖首次返回 `403` 时，检查会短暂等待浏览器自行重载同一地址，不主动重试。重载成功且读到匹配的帖子数据才算通过。
 
-重新登录并保存快照后，请重启已运行的 MCP 服务，使浏览器载入新快照。`npm run login:check` 每次启动都会读取磁盘上的快照。
+重新登录并保存快照后，请重启已运行的 MCP 服务，使浏览器载入新快照。`node dist/index.js login-check` 每次启动都会读取磁盘上的快照。
 
 检测到登录成功后，脚本会自动保存快照、关闭浏览器并退出。默认快照路径是 `.zhihu-profile/storage-state.json`。快照含 Cookie 等登录凭据，请保存在本机。
 
@@ -45,6 +45,10 @@ npm start
 ```
 
 默认服务地址为 `http://127.0.0.1:3000/mcp`，使用 Streamable HTTP。需要在 MCP 客户端里调用知乎工具时，可以在该客户端中添加这个地址。
+
+通过 stdio 接入时，让 MCP 客户端启动 `node /绝对路径/zhihu-search/dist/index.js serve --transport stdio`。显式传入 `--transport` 时，该值决定本次服务使用的传输方式。
+
+`node dist/index.js` 显示命令帮助。`node dist/index.js manual-check` 使用磁盘快照打开知乎首页，供手动检查。开发时也可以用 `npm run cli -- <命令>`，它会先重新构建。
 
 ### 4. 可选配置
 
@@ -81,6 +85,21 @@ npm start
 
 远程部署时，请使用 HTTPS 并启用 API Key。将密钥写入本地 `config.json` 的 `server.apiKey`，或在启动时通过 `ZHIHU_API_KEY` 注入。可以用 `openssl rand -hex 32` 生成密钥。启用后，MCP 客户端的每个 HTTP 请求都需携带 `Authorization: Bearer <API_KEY>`，其中 `<API_KEY>` 替换为实际密钥。密钥缺失或不匹配时返回 HTTP `401`。该配置仅作用于 HTTP。
 
+## 从 0.4.x 升级
+
+0.5.0 统一使用 `dist/index.js`。更新本地脚本、Docker 命令和 MCP 客户端配置中的启动参数。已有的登录快照可以直接使用。
+
+| 0.4.x 命令 | 0.5.0 命令 |
+| --- | --- |
+| `node dist/index.js` | `node dist/index.js serve` |
+| `npm run login` | `node dist/index.js login --browser` |
+| `npm run login:qrcode` | `node dist/index.js login --qr terminal` |
+| `npm run login:qrcode:image` | `node dist/index.js login --qr image` |
+| `npm run login:check` | `node dist/index.js login-check` |
+| `npm run test:manual` | `node dist/index.js manual-check` |
+
+`npm start` 和 noVNC 镜像的默认命令已包含各自所需的新参数。
+
 ## Docker
 
 ### 1. 拉取镜像
@@ -92,7 +111,7 @@ docker pull ghcr.io/emilejones/zhihu-mcp:latest
 docker pull ghcr.io/emilejones/zhihu-mcp:novnc
 ```
 
-`latest` 和 `novnc` 指向正式发布的镜像。需要固定版本时，可以分别使用 `0.2.1` 和 `novnc-0.2.1`。推送 `vMAJOR.MINOR.PATCH` 标签时，GitHub Actions 从对应提交构建两个镜像并发布到 GHCR。
+`latest` 和 `novnc` 指向正式发布的镜像。需要固定版本时，可以分别使用同一版本的两个标签，例如 `0.5.0` 和 `novnc-0.5.0`。推送 `vMAJOR.MINOR.PATCH` 标签时，GitHub Actions 从对应提交构建两个镜像并发布到 GHCR。
 
 ### 2. 在容器中登录
 
@@ -105,7 +124,7 @@ docker pull ghcr.io/emilejones/zhihu-mcp:novnc
 ```bash
 docker run --rm -it --init --shm-size=512m \
   --mount type=volume,source=zhihu-mcp-profile,target=/var/lib/zhihu-mcp \
-  ghcr.io/emilejones/zhihu-mcp:latest node dist/login/index.js --qrcode
+  ghcr.io/emilejones/zhihu-mcp:latest node dist/index.js login --qr terminal
 ```
 
 #### 方式 B：读取二维码图片
@@ -115,7 +134,7 @@ docker run --rm -it --init --shm-size=512m \
 ```bash
 docker run --rm --name zhihu-qr-login --init --shm-size=512m \
   --mount type=volume,source=zhihu-mcp-profile,target=/var/lib/zhihu-mcp \
-  ghcr.io/emilejones/zhihu-mcp:latest node dist/login/index.js --qrcode-image
+  ghcr.io/emilejones/zhihu-mcp:latest node dist/index.js login --qr image
 ```
 
 ```bash
@@ -212,3 +231,52 @@ HTTP 入口适用于服务端客户端调用，带 `Origin` 的浏览器请求�
 MCP 工作页会拦截浏览器识别为图片或媒体的请求，以减少内存占用。正文中的图片地址照常返回。登录页可以加载二维码。
 
 将需要查看的图片地址作为 `url` 传给 `zhihu_view_image`。工具只接受 HTTPS 知乎图片 CDN 地址，支持 JPEG、PNG、GIF 和 WebP，单张图最多 2 MiB，下载超时为 10 秒。成功时 `content` 只有一个 `image` 块。失败时返回 `isError: true` 和一条带错误码的文本。
+
+## 代码结构
+
+```text
+scripts/
+└── novnc-login.sh               # 启动虚拟桌面和 noVNC，调用应用登录命令
+src/
+├── index.ts                     # 可执行入口
+├── config.ts                    # 读取和校验进程配置
+├── app/
+│   ├── index.ts                 # 应用入口
+│   ├── cli.ts                   # 命令解析、登录命令和退出状态
+│   ├── qr-output.ts             # 终端二维码及临时 PNG 文件
+│   └── serve.ts                 # HTTP 和 stdio 服务、鉴权及资源回收
+├── error/
+│   └── index.ts                 # 向调用方传递错误码的 AppError
+├── mcp/
+│   ├── index.ts                 # MCP 包入口
+│   ├── server.ts                # MCP 服务器和工具注册
+│   ├── tool.ts                  # 通用参数校验和结果包装
+│   ├── zhihu-tools.ts           # 八个知乎工具的协议适配
+│   └── entity/
+│       └── tool.ts              # 工具定义及注册接口
+└── zhihu/
+    ├── index.ts                 # 知乎包入口
+    ├── client.ts                # ZhihuClient，查询、登录和会话生命周期
+    ├── image.ts                 # 下载并校验知乎 CDN 图片
+    ├── login.ts                 # 等待登录、发布二维码、保存登录快照
+    ├── login-diagnostics.ts     # 检查首页账号菜单和首条推荐内容
+    ├── work-page.ts             # 在同一个标签页内切换页面对象
+    ├── page-cache.ts            # 管理工作页容量、租用和过期
+    ├── comment-panel.ts         # 保存评论排序、续读及楼中楼状态
+    ├── browser/                 # Chromium 启动、标签页调度和快照读写
+    ├── constant/                # 站点域名、路径、选择器和图片限制
+    ├── entity/                  # 调用接口、请求和结果的类型及 schema
+    ├── error/                   # 知乎错误码和页面内部异常
+    ├── pages/
+    │   ├── home-page.ts         # 首页、发起搜索、打开首页推荐
+    │   ├── search-page.ts       # 搜索结果与续读
+    │   ├── question-page.ts     # 问题详情、回答排序与分页
+    │   ├── answer-page.ts       # 回答详情、评论和回复交互
+    │   ├── article-page.ts      # 专栏详情
+    │   └── sign-in-page.ts      # 登录页交互和二维码截图
+    └── utils/                  # 包内复用的浏览器、解析、分页和地址函数
+```
+
+应用和 MCP 适配通过 [知乎包入口](src/zhihu/index.ts) 调用 `ZhihuClient`。二维码登录通过回调提供 PNG 数据，终端输出和临时图片文件由应用层处理。
+
+首页发起搜索时，`HomePage` 把当前标签页交给 `SearchPage`。登录检查复用 `HomePage` 打开首条推荐，并将标签页交给 `AnswerPage` 或 `ArticlePage`。MCP 按 ID 读取回答时也使用同一个 `AnswerPage` 类。`QuestionPage` 管理问题详情和回答列表，`AnswerPage` 通过 `CommentPanel` 管理评论面板和楼中楼的分页状态。

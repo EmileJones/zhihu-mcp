@@ -1,5 +1,5 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type { McpProvider } from "./provider.js";
+import type { McpProvider } from "./entity/tool.js";
 
 export function createMcpServer(providers: readonly McpProvider[]): McpServer {
   const tools = providers.flatMap(provider => provider.getTools());

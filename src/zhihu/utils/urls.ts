@@ -1,4 +1,4 @@
-export const zhihuOrigin = "https://www.zhihu.com";
+import { zhihuOrigin } from "../constant/site.js";
 
 export function questionUrl(questionId: string): string {
   return `${zhihuOrigin}/question/${questionId}`;

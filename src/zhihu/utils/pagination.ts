@@ -1,4 +1,5 @@
-import { pageStop, type PageQuery, type PageResult, type PageStopReason } from "../entity/pagination.js";
+import { pageStopReason, type PageQuery, type PageResult, type PageStopReason } from "../entity/pagination.js";
+import { ZhihuError } from "../error/index.js";
 
 export class Collection<Item> {
   private readonly items: Item[] = [];
@@ -87,4 +88,12 @@ export async function readPageList<Item>(
   const result = await fillPage(entry.results, query, load, pageStop);
   if (isAccessStop(result.page.stopReason)) entry.stop = result.page.stopReason;
   return result;
+}
+
+export function pageStop(error: unknown): PageStopReason {
+  if (error instanceof ZhihuError) {
+    const reason = pageStopReason.safeParse(error.code);
+    if (reason.success) return reason.data;
+  }
+  throw error;
 }

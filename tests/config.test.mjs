@@ -3,8 +3,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { getConfig } from "../dist/config/index.js";
-import { loadConfig } from "../dist/config/load.js";
+import { getConfig, loadConfig } from "../dist/config.js";
 
 test("a partial configuration uses defaults and accepts environment overrides", async t => {
   const directory = await mkdtemp(join(tmpdir(), "zhihu-config-"));

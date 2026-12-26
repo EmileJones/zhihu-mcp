@@ -37,3 +37,4 @@ export type AnswerSummary = z.infer<typeof answerSummary>;
 export type AnswerDetail = z.infer<typeof answerDetail>;
 export type GetAnswerInput = z.input<typeof getAnswerInput>;
 export type ListAnswersInput = z.input<typeof listAnswersInput>;
+export type AnswerSort = z.output<typeof listAnswersInput>["sort"];

@@ -1,13 +1,15 @@
 import { errors } from "playwright";
-import { checkPage, checkStatus, visit, zhihuOrigin } from "../../browser/page.js";
-import { HomePageTimeout, ZhihuError } from "../error.js";
+import { homepage } from "../constant/pages.js";
+import { articleOrigin, zhihuOrigin } from "../constant/site.js";
+import { checkPage, checkStatus, visit } from "../utils/browser-page.js";
+import { HomePageTimeout, ZhihuError } from "../error/index.js";
 import type { AnswerPage } from "./answer-page.js";
-import { ArticlePage, articleOrigin } from "./article-page.js";
+import { ArticlePage } from "./article-page.js";
 import type { QuestionPage } from "./question-page.js";
-import { normalizePageTimeout } from "./response.js";
+import { normalizePageTimeout } from "../utils/browser-response.js";
 import type { SearchPage } from "./search-page.js";
 import { hasSessionCookie } from "./sign-in-page.js";
-import type { WorkPage } from "./work-page.js";
+import type { WorkPage } from "../work-page.js";
 
 export class HomePage {
   constructor(private readonly work: WorkPage) {}
@@ -33,7 +35,7 @@ export class HomePage {
 
   async openForSearch(timeout: number): Promise<this> {
     try {
-      await this.work.transition(this, () => visit(this.work.page, "/", timeout));
+      await this.work.transition(this, () => visit(this.work.page, homepage.path, timeout));
     } catch (error) {
       throw normalizePageTimeout(error);
     }
@@ -49,7 +51,7 @@ export class HomePage {
     this.work.assertCurrent(this);
     return this.withDiagnosticTimeout(async () => {
       const page = this.work.page;
-      await page.locator("header button.AppHeader-profileEntry").first().waitFor({ state: "visible", timeout });
+      await page.locator(homepage.accountMenu).first().waitFor({ state: "visible", timeout });
       await checkPage(page);
       return this.isHomepage();
     });
@@ -60,34 +62,34 @@ export class HomePage {
     return this.withDiagnosticTimeout(async () => {
       const page = this.work.page;
       const url = new URL(page.url());
-      const firstCard = page.locator("main .TopstoryItem-isRecommend").first();
-      const title = firstCard.locator(".ContentItem-title a[href]").first();
+      const firstCard = page.locator(homepage.recommendation).first();
+      const title = firstCard.locator(homepage.recommendationLink).first();
       await title.waitFor({ state: "visible", timeout });
       const href = await title.getAttribute("href", { timeout });
       if (!href) return undefined;
       const target = new URL(href, url);
 
       if (target.origin === zhihuOrigin) {
-        const match = /^\/question\/(\d+)(?:\/answer\/(\d+))?\/?$/.exec(target.pathname);
+        const match = homepage.questionOrAnswerPath.exec(target.pathname);
         if (!match) return undefined;
         const [, questionId, answerId] = match;
         const post = answerId ? this.work.answer({ questionId, answerId }) : this.work.question(questionId);
         return post.open(timeout);
       }
       if (target.origin === articleOrigin) {
-        const articleId = /^\/p\/(\d+)\/?$/.exec(target.pathname)?.[1];
+        const articleId = homepage.articlePath.exec(target.pathname)?.[1];
         if (articleId) return new ArticlePage(this.work, articleId).open(timeout);
       }
     });
   }
 
   private navigate(timeout: number) {
-    return this.work.page.goto(`${zhihuOrigin}/`, { waitUntil: "domcontentloaded", timeout });
+    return this.work.page.goto(`${zhihuOrigin}${homepage.path}`, { waitUntil: "domcontentloaded", timeout });
   }
 
   private isHomepage(): boolean {
     const url = new URL(this.work.page.url());
-    return url.origin === zhihuOrigin && url.pathname === "/";
+    return url.origin === zhihuOrigin && url.pathname === homepage.path;
   }
 
   private async withDiagnosticTimeout<T>(operation: () => Promise<T>): Promise<T> {

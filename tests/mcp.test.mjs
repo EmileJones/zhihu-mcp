@@ -3,18 +3,17 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { z } from "zod";
-import { ZhihuError } from "../dist/browser/page.js";
-import { loadConfig } from "../dist/config/load.js";
-import { createMcpServer } from "../dist/mcp/server.js";
-import { defineTool } from "../dist/mcp/tool.js";
-import { BrowserZhihuClient } from "../dist/zhihu/browser-client.js";
-import { ZhihuMcpClient } from "../dist/zhihu/mcp-client.js";
-import { viewImageTool } from "../dist/zhihu/operations/view-image.js";
+import { ZhihuError } from "../dist/zhihu/error/index.js";
+import { loadConfig } from "../dist/config.js";
+import { createMcpServer, createZhihuTools, defineTool } from "../dist/mcp/index.js";
+import { ZhihuClient } from "../dist/zhihu/index.js";
+import { createZhihuImageTool } from "../dist/mcp/zhihu-tools.js";
+import { downloadImage } from "../dist/zhihu/image.js";
 
 test("MCP lists schemas, validates IDs and dispatches tools from different providers", async () => {
   const questionId = "2099463451399796522";
   const calls = [];
-  const provider = new ZhihuMcpClient({
+  const provider = createZhihuTools({
     async checkLogin() {
       return { status: "access_restricted", message: "无法判断是否登录过期。" };
     },
@@ -102,8 +101,8 @@ test("MCP returns request_timeout while the browser is still creating the page",
       calls.push("closed");
     },
   };
-  const operations = new BrowserZhihuClient(browser, loadConfig({ ZHIHU_BROWSER_TASK_TIMEOUT_SECONDS: "0.05" }));
-  const server = createMcpServer([new ZhihuMcpClient(operations)]);
+  const operations = new ZhihuClient(browser, loadConfig({ ZHIHU_BROWSER_TASK_TIMEOUT_SECONDS: "0.05" }));
+  const server = createMcpServer([createZhihuTools(operations)]);
   const client = new Client({ name: "test", version: "1" });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   try {
@@ -126,7 +125,7 @@ test("MCP returns one image block or one error for a single image URL", async t 
   const origin = "https://picx.zhimg.com";
   const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l74AAAAASUVORK5CYII=", "base64");
   const requested = [];
-  const tool = viewImageTool(async (url, options) => {
+  const fetchImage = async (url, options) => {
     requested.push(url);
     assert.equal(options.redirect, "manual");
     assert.equal(options.credentials, "omit");
@@ -139,7 +138,8 @@ test("MCP returns one image block or one error for a single image URL", async t 
       case "/fake": return new Response("<html>", { headers });
       default: return new Response(png, { headers });
     }
-  });
+  };
+  const tool = createZhihuImageTool({ viewImage: url => downloadImage(url, fetchImage) });
   const server = createMcpServer([{ getTools: () => [tool] }]);
   const client = new Client({ name: "test", version: "1" });
   t.after(async () => {

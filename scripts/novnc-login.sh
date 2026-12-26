@@ -49,7 +49,7 @@ desktop_pids+=("$!")
 wait_until_ready websockify "$!" port_open 6080
 
 printf '%s\n' 'noVNC is ready at http://127.0.0.1:6080/vnc.html'
-node /app/dist/login/index.js --ui &
+node /app/dist/index.js login --browser &
 login_pid=$!
 
 status=0

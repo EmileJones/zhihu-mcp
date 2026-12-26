@@ -1,11 +1,13 @@
 import { errors, type Page } from "playwright";
-import { checkPage, zhihuOrigin } from "../../browser/page.js";
-import { ZhihuError } from "../error.js";
-import type { WorkPage } from "./work-page.js";
+import { signInPage } from "../constant/pages.js";
+import { sessionCookieName, zhihuOrigin } from "../constant/site.js";
+import { checkPage } from "../utils/browser-page.js";
+import { ZhihuError } from "../error/index.js";
+import type { WorkPage } from "../work-page.js";
 
 export async function hasSessionCookie(page: Page): Promise<boolean> {
   const cookies = await page.context().cookies(zhihuOrigin);
-  return cookies.some(cookie => cookie.name === "z_c0" && cookie.value !== "");
+  return cookies.some(cookie => cookie.name === sessionCookieName && cookie.value !== "");
 }
 
 export class SignInPage {
@@ -13,7 +15,7 @@ export class SignInPage {
 
   open(timeout: number): Promise<number | undefined> {
     return this.work.transition(this, async () => {
-      const response = await this.work.page.goto(`${zhihuOrigin}/signin`, { waitUntil: "domcontentloaded", timeout });
+      const response = await this.work.page.goto(`${zhihuOrigin}${signInPage.path}`, { waitUntil: "domcontentloaded", timeout });
       return response?.status();
     });
   }
@@ -37,7 +39,7 @@ export class SignInPage {
     const page = this.work.page;
     const url = page.url();
     if (new URL(url).origin !== zhihuOrigin) return undefined;
-    const canvas = page.locator("canvas.Qrcode-qrcode");
+    const canvas = page.locator(signInPage.qrCanvas);
     try {
       if (await canvas.isVisible()) return await canvas.screenshot({ timeout: 1_500 });
     } catch (error) {

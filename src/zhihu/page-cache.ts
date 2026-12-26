@@ -1,7 +1,6 @@
-import { checkDeadline, remainingTime, requestTimeout } from "../browser/deadline.js";
-import { ZhihuError } from "./error.js";
-import type { PageSession } from "../browser/session.js";
-import type { AppConfig } from "../config/types.js";
+import { checkDeadline, remainingTime, requestTimeout, type PageSession } from "./browser/index.js";
+import { ZhihuError } from "./error/index.js";
+import type { ZhihuClientOptions } from "./entity/client.js";
 
 export type PageLease<Data> = {
   readonly id: Promise<string>;
@@ -31,7 +30,7 @@ export class PageCache<Key, Data> {
 
   constructor(
     private readonly browser: Pick<PageSession, "createPage" | "closePage">,
-    private readonly config: AppConfig["pageCache"],
+    private readonly config: ZhihuClientOptions["pageCache"],
   ) {}
 
   acquire(key: Key, create: true, timeoutSeconds?: number): Promise<PageLease<Data>>;

@@ -1,15 +1,15 @@
 import { errors, type Response } from "playwright";
-import { afterResponse, checkPage, scrollPage, zhihuOrigin } from "../../browser/page.js";
+import { searchPage } from "../constant/pages.js";
+import { zhihuOrigin } from "../constant/site.js";
+import { afterResponse, checkPage, scrollPage } from "../utils/browser-page.js";
 import type { PageQuery, PageStopReason } from "../entity/pagination.js";
 import type { QuestionHit } from "../entity/question.js";
-import { ZhihuError } from "../error.js";
+import { ZhihuError } from "../error/index.js";
 import { Collection, readPageList } from "../utils/pagination.js";
 import { id, parseRichText, record, text } from "../utils/parse.js";
 import { questionUrl } from "../utils/urls.js";
-import { listPayload, normalizePageTimeout } from "./response.js";
-import type { WorkPage } from "./work-page.js";
-
-const searchPath = "/api/v4/search_v3";
+import { listPayload, normalizePageTimeout } from "../utils/browser-response.js";
+import type { WorkPage } from "../work-page.js";
 
 export class SearchPage {
   readonly results = new Collection<QuestionHit>(item => item.questionId);
@@ -23,12 +23,12 @@ export class SearchPage {
   async start(timeout: number): Promise<this> {
     const { page } = this.work;
     return this.work.transition(this, async () => {
-      const input = page.locator('input[role="combobox"]:visible').first();
-      const response = await afterResponse(page, searchPath, params => this.matches(params), async () => {
+      const input = page.locator(searchPage.input).first();
+      const response = await afterResponse(page, searchPage.apiPath, params => this.matches(params), async () => {
         await input.fill(this.keyword, { timeout });
         await input.press("Enter", { timeout });
       }, timeout);
-      await page.waitForURL(url => url.origin === zhihuOrigin && url.pathname === "/search" &&
+      await page.waitForURL(url => url.origin === zhihuOrigin && url.pathname === searchPage.path &&
         url.searchParams.get("q") === this.keyword, { timeout }).catch(async error => {
         await checkPage(page);
         if (error instanceof errors.TimeoutError) {
@@ -51,7 +51,7 @@ export class SearchPage {
       this.searchRevision === this.work.revision;
     return readPageList(this, query, canContinue, async () => {
       try {
-        const response = await afterResponse(page, searchPath,
+        const response = await afterResponse(page, searchPage.apiPath,
           params => this.matches(params) && !this.offsets.has(params.get("offset") ?? ""),
           () => scrollPage(page), timeout);
         return await this.append(response, timeout);

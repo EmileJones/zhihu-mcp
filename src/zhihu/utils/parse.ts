@@ -1,5 +1,5 @@
 import { parseFragment, type DefaultTreeAdapterTypes } from "parse5";
-import { ZhihuError } from "../error.js";
+import { ZhihuError } from "../error/index.js";
 import { imageUrl } from "./image-url.js";
 
 export type RecordData = Record<string, unknown>;

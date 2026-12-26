@@ -34,4 +34,4 @@ CMD ["novnc-login"]
 
 FROM runtime AS mcp
 EXPOSE 3000
-CMD ["node", "dist/index.js"]
+CMD ["node", "dist/index.js", "serve"]

@@ -1,17 +1,17 @@
 import type { Response } from "playwright";
-import { afterResponse, scrollPage, visit } from "../../browser/page.js";
+import { CommentPanel, type ReplyBatch, type RootCommentBatch } from "../comment-panel.js";
+import { answerPage } from "../constant/pages.js";
 import type { AnswerDetail, GetAnswerInput } from "../entity/answer.js";
-import type { CommentReply, RootComment } from "../entity/comment.js";
+import type { CommentReply, CommentSort, RootComment } from "../entity/comment.js";
 import type { PageQuery, PageResult } from "../entity/pagination.js";
-import { ZhihuError } from "../error.js";
-import { parseAnswerDetail } from "../operations/answer-detail.js";
-import type { CommentSort, RootBatch } from "../operations/comment-list.js";
-import { CommentPanel } from "../operations/comment-panel.js";
-import { repliesFrom, rootFrom } from "../operations/comment-parsing.js";
-import type { ReplyBatch } from "../operations/reply-list.js";
-import { id, record } from "../utils/parse.js";
-import { initialState, listPayload, normalizePageTimeout } from "./response.js";
-import type { WorkPage } from "./work-page.js";
+import { ZhihuError } from "../error/index.js";
+import { afterResponse, scrollPage, visit } from "../utils/browser-page.js";
+import { initialState, listPayload, normalizePageTimeout } from "../utils/browser-response.js";
+import { Collection } from "../utils/pagination.js";
+import { parseAnswerMetadata } from "../utils/parse-answer-metadata.js";
+import { count, date, id, parseRichText, record, rows, text, type RecordData } from "../utils/parse.js";
+import { answerUrl } from "../utils/urls.js";
+import type { WorkPage } from "../work-page.js";
 
 export class AnswerPage {
   private readonly path: string;
@@ -67,12 +67,12 @@ export class AnswerPage {
     }
   }
 
-  private async openRoots(sort: CommentSort, timeout: number): Promise<RootBatch> {
+  private async openRoots(sort: CommentSort, timeout: number): Promise<RootCommentBatch> {
     return this.work.transition(this, async () => {
       const page = this.work.page;
       const document = await visit(page, this.path, timeout);
       const button = page.locator(`.AnswerItem[name="${this.ref.answerId}"] button.ContentItem-action`)
-        .filter({ hasText: /条评论/ });
+        .filter({ hasText: answerPage.commentButtonText });
       if (await button.count() === 0) {
         const state = await initialState(document, timeout);
         const answer = record(record(record(state.entities).answers)[this.ref.answerId]);
@@ -86,16 +86,16 @@ export class AnswerPage {
 
       const defaultBatch = await listPayload(first, timeout);
       if (defaultBatch.end && defaultBatch.data.length === 0) return { items: [], end: true };
-      const sortButton = page.getByRole("button", { name: "最新", exact: true });
+      const sortButton = page.getByRole("button", { name: answerPage.latestSortName, exact: true });
       const sorter = await sortButton.count() === 1 ? sortButton
-        : page.getByText("最新", { exact: true }).filter({ visible: true });
+        : page.getByText(answerPage.latestSortName, { exact: true }).filter({ visible: true });
       const sorted = await afterResponse(page, this.rootPath, params => this.matchesSort(params, "ts"),
         () => sorter.click({ timeout }), timeout);
       return this.rootBatch(sorted, timeout);
     });
   }
 
-  private async nextRoots(sort: CommentSort, offsets: ReadonlySet<string>, timeout: number): Promise<RootBatch> {
+  private async nextRoots(sort: CommentSort, offsets: ReadonlySet<string>, timeout: number): Promise<RootCommentBatch> {
     this.work.assertCurrent(this);
     const page = this.work.page;
     const response = await afterResponse(page, this.rootPath,
@@ -108,10 +108,10 @@ export class AnswerPage {
     return (params.get("order_by") ?? "score") === sort;
   }
 
-  private async rootBatch(response: Response, timeout: number): Promise<RootBatch> {
+  private async rootBatch(response: Response, timeout: number): Promise<RootCommentBatch> {
     const { data, end } = await listPayload(response, timeout);
     const items = data.flatMap(row => {
-      const root = rootFrom(row, this.ref);
+      const root = parseRootComment(row, this.ref);
       return root ? [root] : [];
     });
     return { items, end, offset: new URL(response.url()).searchParams.get("offset") ?? "" };
@@ -121,11 +121,11 @@ export class AnswerPage {
     this.work.assertCurrent(this);
     const page = this.work.page;
     const rootId = root.commentId;
-    const buttonName = /展开其他|查看全部.*条回复/;
+    const buttonName = answerPage.expandRepliesName;
     const byId = page.locator(`[data-comment-id="${rootId}"], [id="comment-${rootId}"], [id="${rootId}"]`)
       .getByRole("button", { name: buttonName });
     const byText = root.contentText
-      ? page.locator(".CommentItem, .CommentItemV2, [data-comment-id]")
+      ? page.locator(answerPage.commentItem)
         .filter({ has: page.getByText(root.contentText, { exact: true }) })
         .getByRole("button", { name: buttonName })
       : undefined;
@@ -136,6 +136,67 @@ export class AnswerPage {
     const response = await afterResponse(page, `/api/v4/comment_v5/comment/${rootId}/child_comment`,
       () => true, () => button.click({ timeout }), timeout);
     const { data, end } = await listPayload(response, timeout);
-    return { items: repliesFrom(data, root, rootId), end };
+    return { items: parseCommentReplies(data, root, rootId), end };
   }
+}
+
+function parseAnswerDetail(state: RecordData, ref: GetAnswerInput): AnswerDetail {
+  const raw = record(record(record(state.entities).answers)[ref.answerId]);
+  const metadata = parseAnswerMetadata(raw, ref.questionId);
+  const contentHtml = text(raw.content);
+  if (metadata?.answerId !== ref.answerId || !contentHtml?.trim()) {
+    throw new ZhihuError("unexpected_response", "The target answer body was missing from the document");
+  }
+  const truncated = raw.contentNeedTruncated ?? raw.content_need_truncated;
+  const content = parseRichText(contentHtml);
+  return {
+    ...metadata, contentText: content.text, images: content.images,
+    contentComplete: typeof truncated === "boolean" ? !truncated : null,
+    incompleteReason: truncated === true ? "truncated" : undefined,
+    source: "ssr",
+  };
+}
+
+type CommentSource = Pick<CommentReply, "answerId" | "url">;
+
+function commentFrom(raw: RecordData, { answerId, url }: CommentSource, rootId: string): CommentReply | undefined {
+  const commentId = id(raw.id);
+  const declaredRoot = id(raw.reply_root_comment_id);
+  if (!commentId || (declaredRoot && declaredRoot !== "0" && declaredRoot !== rootId)) return undefined;
+  const contentHtml = text(raw.content);
+  const { text: contentText, images } = parseRichText(contentHtml ?? "");
+  const author = record(raw.author);
+  const replyTo = id(raw.reply_comment_id);
+  return {
+    commentId, answerId, url, rootCommentId: rootId,
+    replyToCommentId: replyTo && replyTo !== "0" ? replyTo : null,
+    contentText, images, authorName: text(record(author.member).name ?? author.name),
+    createdAt: date(raw.created_time), likeCount: count(raw.like_count),
+    contentStatus: raw.is_deleted === true || raw.is_delete === true ? "deleted"
+      : raw.is_folded === true || raw.is_fold === true ? "folded"
+      : contentHtml === undefined ? "unavailable" : contentText ? "available" : "empty",
+  };
+}
+
+function parseRootComment(raw: RecordData, { questionId, answerId }: GetAnswerInput): RootComment | undefined {
+  const rootId = id(raw.id);
+  if (!rootId) return undefined;
+  const source = { answerId, url: answerUrl(questionId, answerId) };
+  const root = commentFrom(raw, source, rootId);
+  if (!root) return undefined;
+  const replies = new Collection<CommentReply>(item => item.commentId);
+  replies.append(parseCommentReplies(rows(raw.child_comments), source, rootId));
+  const childCommentCount = count(raw.child_comment_count) ?? null;
+  return {
+    ...root, childCommentCount,
+    inlineReplies: replies.read({ offset: 0, limit: replies.count }).items,
+    repliesComplete: childCommentCount === null ? null : replies.count >= childCommentCount,
+  };
+}
+
+function parseCommentReplies(data: RecordData[], source: CommentSource, rootId: string): CommentReply[] {
+  return data.flatMap(row => {
+    const reply = commentFrom(row, source, rootId);
+    return reply && reply.commentId !== rootId ? [reply] : [];
+  });
 }

@@ -21,7 +21,7 @@ async function startHttp(t, apiKey) {
   const env = {
     ...process.env,
     ZHIHU_CONFIG: config,
-    ZHIHU_TRANSPORT: "http",
+    ZHIHU_TRANSPORT: "stdio",
     ZHIHU_HTTP_HOST: "127.0.0.1",
     ZHIHU_HTTP_PORT: String(port),
     ZHIHU_HEADED: "0",
@@ -29,7 +29,9 @@ async function startHttp(t, apiKey) {
   };
   delete env.ZHIHU_API_KEY;
   if (apiKey !== undefined) env.ZHIHU_API_KEY = apiKey;
-  const child = spawn(process.execPath, [fileURLToPath(new URL("../dist/index.js", import.meta.url))], {
+  const child = spawn(process.execPath, [
+    fileURLToPath(new URL("../dist/index.js", import.meta.url)), "serve", "--transport", "http",
+  ], {
     env,
     stdio: ["ignore", "ignore", "pipe"],
   });
