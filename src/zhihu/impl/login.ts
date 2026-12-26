@@ -5,7 +5,7 @@ import { toBuffer } from "qrcode";
 import { BrowserSession } from "./browser/index.js";
 import type { LoginOptions, QrLoginOptions } from "../entity/login.js";
 import { ZhihuError } from "../error/index.js";
-import { withZhihuTab, type ZhihuTabBinding } from "./zhihu-tab.js";
+import { withZhihuTab, type ZhihuTabBinding } from "./pages/zhihu-tab.js";
 
 const jsQR: typeof import("jsqr").default = createRequire(import.meta.url)("jsqr");
 const navigationTimeoutMs = 20_000;

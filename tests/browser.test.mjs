@@ -15,7 +15,7 @@ import { test } from "node:test";
 import { BrowserSession } from "../dist/zhihu/impl/browser/index.js";
 import { loadConfig } from "../dist/config.js";
 import { createQrImageOutput, writeTerminalQrCode } from "../dist/app/qr-output.js";
-import { withZhihuTab } from "../dist/zhihu/impl/zhihu-tab.js";
+import { withZhihuTab } from "../dist/zhihu/impl/pages/zhihu-tab.js";
 import { createMcpServer, createZhihuTools } from "../dist/mcp/index.js";
 import { PlaywrightZhihuClient } from "../dist/zhihu/impl/playwright-zhihu-client.js";
 import { loginInBrowser, loginWithQrCode } from "../dist/zhihu/index.js";

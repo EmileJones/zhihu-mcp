@@ -1,6 +1,6 @@
-import { imagePolicy } from "./constant/site.js";
-import { imageMimeType, type ImageDownload, type ImageErrorCode, type ImageMimeType } from "../entity/image.js";
-import { imageUrl } from "./utils/image-url.js";
+import { imagePolicy } from "../constant/site.js";
+import { imageMimeType, type ImageDownload, type ImageErrorCode, type ImageMimeType } from "../../entity/image.js";
+import { imageUrl } from "./image-url.js";
 
 const failureMessages = {
   invalid_url: "请输入 HTTPS 知乎图片 CDN 地址。",

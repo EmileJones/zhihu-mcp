@@ -261,10 +261,8 @@ src/
     ├── error/                   # 知乎业务错误
     └── impl/
         ├── playwright-zhihu-client.ts # Playwright 客户端实现
-        ├── image.ts             # 下载并校验知乎 CDN 图片
         ├── login.ts             # 登录、发布二维码及保存快照
         ├── login-diagnostics.ts # 检查账号菜单和首条推荐内容
-        ├── zhihu-tab.ts         # 执行页面回调、切换当前页面对象
         ├── browser-tab-pool.ts  # 分配、复用和回收标签页
         ├── comment-panel-state.ts # 管理评论排序、续读及楼中楼状态
         ├── browser/
@@ -275,6 +273,7 @@ src/
         ├── constant/            # 站点域名、路径、选择器和图片限制
         ├── pages/
         │   ├── page.ts          # 六个页面的内部接口
+        │   ├── zhihu-tab.ts      # 创建页面对象、执行页面回调和切换
         │   └── impl/
         │       ├── home-page.ts     # 首页、发起搜索、打开首页推荐
         │       ├── search-page.ts   # 搜索结果与续读
@@ -282,7 +281,8 @@ src/
         │       ├── answer-page.ts   # 回答详情、评论和回复交互
         │       ├── article-page.ts  # 专栏详情
         │       └── sign-in-page.ts  # 登录页交互和二维码截图
-        └── utils/              # 实现共享的浏览器、解析、分页和地址函数
+        └── utils/               # 实现共享的浏览器、解析、分页和地址函数
+            └── download-image.ts # 下载并校验知乎 CDN 图片
 ```
 
 应用和 MCP 适配通过 [知乎包入口](src/zhihu/index.ts) 使用知乎服务。`openZhihuClient()` 返回 `ZhihuClient` 接口，具体实现由知乎包创建。二维码登录通过回调提供 PNG 数据，终端输出和临时图片文件由应用层处理。
@@ -292,3 +292,5 @@ src/
 六个页面的接口集中在 [pages/page.ts](src/zhihu/impl/pages/page.ts)，供 Playwright 客户端实现内部使用。查看具体页面的操作可以从 `pages/impl/` 下对应的页面类入手。`ZhihuPage` 定义页面标识和打开方法，各页面接口列出自己的业务方法、参数和结果。页面对象通过 `ZhihuTab.run()` 在当前页面上操作，通过 `ZhihuTab.navigate()` 打开或切换页面。标签页在回调前后检查页面状态，原生 Playwright `Page` 只在回调中提供。登录探测允许同一登录流程跨文档跳转。
 
 `BrowserSession` 管 Chromium 会话，`BrowserTabPool` 管标签页的容量和租用，`CompletedListCache` 保存已经读完的查询结果。已部署的 `pageCache` 配置及环境变量继续适用。
+
+页面类将提取到的图片映射到各自的结果字段，比如搜索页的 `titleImages` 和问题页的 `detailImages`。共享的富文本解析工具提取图片编号和 URL，`viewImage()` 通过 `utils/download-image.ts` 下载指定 URL 的图片。

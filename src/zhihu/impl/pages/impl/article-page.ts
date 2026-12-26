@@ -5,7 +5,7 @@ import { ZhihuError } from "../../../error/index.js";
 import { visit } from "../../utils/browser-page.js";
 import { initialState } from "../../utils/browser-response.js";
 import { id, record, text } from "../../utils/parse.js";
-import type { ZhihuTab } from "../../zhihu-tab.js";
+import type { ZhihuTab } from "../zhihu-tab.js";
 
 export class ArticlePage implements ZhihuArticlePage {
   readonly kind = "article";

@@ -12,7 +12,7 @@ import { PaginatedResults } from "../../utils/pagination.js";
 import { parseAnswerMetadata } from "../../utils/parse-answer-metadata.js";
 import { count, date, id, parseRichText, record, rows, text, type RecordData } from "../../utils/parse.js";
 import { answerUrl } from "../../utils/urls.js";
-import type { ZhihuTab } from "../../zhihu-tab.js";
+import type { ZhihuTab } from "../zhihu-tab.js";
 
 export class AnswerPage implements ZhihuAnswerPage {
   readonly kind = "answer";

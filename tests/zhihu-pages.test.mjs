@@ -5,7 +5,7 @@ import { ZhihuError } from "../dist/zhihu/error/index.js";
 import { loadConfig } from "../dist/config.js";
 import { PlaywrightZhihuClient } from "../dist/zhihu/impl/playwright-zhihu-client.js";
 import { BrowserTabPool } from "../dist/zhihu/impl/browser-tab-pool.js";
-import { ZhihuTab } from "../dist/zhihu/impl/zhihu-tab.js";
+import { ZhihuTab } from "../dist/zhihu/impl/pages/zhihu-tab.js";
 
 function fakeBrowser({ beforeCreate, beforeVisit } = {}) {
   const pages = new Map();

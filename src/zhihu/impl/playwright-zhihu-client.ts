@@ -9,11 +9,11 @@ import type { CompletedPageResults, ZhihuAnswerPage, ZhihuQuestionPage, ZhihuSea
 import type { PageQuery, PageResult } from "../entity/pagination.js";
 import { searchQuestionsInput, zhihuId, type QuestionHit, type SearchQuestionsInput } from "../entity/question.js";
 import { ZhihuError } from "../error/index.js";
-import { downloadImage } from "./image.js";
+import { downloadImage } from "./utils/download-image.js";
 import { inspectLogin, loginCheckFailure } from "./login-diagnostics.js";
 import { runZhihuLogin } from "./login.js";
 import { emptyPage, pageStop } from "./utils/pagination.js";
-import { withZhihuTab, type ZhihuTabBinding, type ZhihuTabPages } from "./zhihu-tab.js";
+import { withZhihuTab, type ZhihuTabBinding, type ZhihuTabPages } from "./pages/zhihu-tab.js";
 
 type TabKey = string | symbol;
 type TabQueryState = ZhihuTabBinding & {

@@ -1,16 +1,16 @@
 import type { Cookie, Page } from "playwright";
-import type { PageSession, PageState } from "./browser/index.js";
-import type { GetAnswerInput } from "../entity/answer.js";
+import type { PageSession, PageState } from "../browser/index.js";
+import type { GetAnswerInput } from "../../entity/answer.js";
 import type {
   ZhihuAnswerPage, ZhihuArticlePage, ZhihuHomePage, ZhihuPage, ZhihuQuestionPage, ZhihuSearchPage, ZhihuSignInPage,
-} from "./pages/page.js";
-import { ZhihuError } from "../error/index.js";
-import { AnswerPage } from "./pages/impl/answer-page.js";
-import { ArticlePage } from "./pages/impl/article-page.js";
-import { HomePage } from "./pages/impl/home-page.js";
-import { QuestionPage } from "./pages/impl/question-page.js";
-import { SearchPage } from "./pages/impl/search-page.js";
-import { SignInPage } from "./pages/impl/sign-in-page.js";
+} from "./page.js";
+import { ZhihuError } from "../../error/index.js";
+import { AnswerPage } from "./impl/answer-page.js";
+import { ArticlePage } from "./impl/article-page.js";
+import { HomePage } from "./impl/home-page.js";
+import { QuestionPage } from "./impl/question-page.js";
+import { SearchPage } from "./impl/search-page.js";
+import { SignInPage } from "./impl/sign-in-page.js";
 
 export class ZhihuTab {
   readonly #page: Page;

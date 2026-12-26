@@ -5,7 +5,7 @@ import type { ZhihuAnswerPage, ZhihuArticlePage, ZhihuHomePage, ZhihuQuestionPag
 import { HomePageTimeoutError, ZhihuError } from "../../../error/index.js";
 import { checkPage, checkStatus, hasSessionCookie, visit } from "../../utils/browser-page.js";
 import { normalizePageTimeout } from "../../utils/browser-response.js";
-import type { ZhihuTab } from "../../zhihu-tab.js";
+import type { ZhihuTab } from "../zhihu-tab.js";
 
 export class HomePage implements ZhihuHomePage {
   readonly kind = "home";

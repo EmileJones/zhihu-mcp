@@ -8,7 +8,7 @@ import { loadConfig } from "../dist/config.js";
 import { createMcpServer, createZhihuTools, defineTool } from "../dist/mcp/index.js";
 import { PlaywrightZhihuClient } from "../dist/zhihu/impl/playwright-zhihu-client.js";
 import { createZhihuImageTool } from "../dist/mcp/impl/zhihu-tools.js";
-import { downloadImage } from "../dist/zhihu/impl/image.js";
+import { downloadImage } from "../dist/zhihu/impl/utils/download-image.js";
 
 test("MCP lists schemas, validates IDs and dispatches tools from different providers", async () => {
   const questionId = "2099463451399796522";

@@ -12,7 +12,7 @@ import { PaginatedResults, emptyPage, readPageList } from "../../utils/paginatio
 import { parseAnswerMetadata } from "../../utils/parse-answer-metadata.js";
 import { count, id, parseJson, parseRichText, record, rows, text, type RecordData } from "../../utils/parse.js";
 import { questionUrl } from "../../utils/urls.js";
-import type { ZhihuTab } from "../../zhihu-tab.js";
+import type { ZhihuTab } from "../zhihu-tab.js";
 
 export class QuestionPage implements ZhihuQuestionPage {
   readonly kind = "question";

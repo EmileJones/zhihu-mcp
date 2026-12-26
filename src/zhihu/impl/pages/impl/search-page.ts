@@ -10,7 +10,7 @@ import { PaginatedResults, readPageList } from "../../utils/pagination.js";
 import { id, parseRichText, record, text } from "../../utils/parse.js";
 import { questionUrl } from "../../utils/urls.js";
 import { listPayload, normalizePageTimeout } from "../../utils/browser-response.js";
-import type { ZhihuTab } from "../../zhihu-tab.js";
+import type { ZhihuTab } from "../zhihu-tab.js";
 
 export class SearchPage implements ZhihuSearchPage {
   readonly kind = "search";
