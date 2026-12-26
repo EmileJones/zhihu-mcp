@@ -1,6 +1,8 @@
 import { existsSync } from "node:fs";
 import { getConfig, type AppConfig } from "../config.js";
-import { loginCheckFailure, ZhihuClient } from "../zhihu/index.js";
+import {
+  loginCheckFailure, loginInBrowser, loginWithQrCode, openHomeForManualCheck, openZhihuClient,
+} from "../zhihu/index.js";
 import { createQrImageOutput, writeTerminalQrCode } from "./qr-output.js";
 import { serve } from "./serve.js";
 
@@ -83,13 +85,13 @@ async function login(mode: "browser" | "terminal" | "image", outputDir?: string)
     try {
       if (mode === "browser") {
         console.log("请在弹出的知乎页面登录。检测到登录成功后将自动保存并关闭浏览器。");
-        await ZhihuClient.loginInBrowser(options);
+        await loginInBrowser(options);
       } else if (mode === "terminal") {
-        await ZhihuClient.loginWithQrCode({ ...options, onQrCode: image => writeTerminalQrCode(image.data) });
+        await loginWithQrCode({ ...options, onQrCode: image => writeTerminalQrCode(image.data) });
       } else {
         const output = await createQrImageOutput(outputDir);
         try {
-          await ZhihuClient.loginWithQrCode({ ...options, onQrCode: image => output.write(image.data) });
+          await loginWithQrCode({ ...options, onQrCode: image => output.write(image.data) });
         } finally {
           await output.close();
         }
@@ -106,7 +108,7 @@ async function login(mode: "browser" | "terminal" | "image", outputDir?: string)
 async function loginCheck(): Promise<void> {
   const result = await (async () => {
     const { browser, pageCache } = getConfig();
-    const zhihu = await ZhihuClient.open({ browser, pageCache });
+    const zhihu = await openZhihuClient({ browser, pageCache });
     try {
       return await zhihu.checkLogin();
     } finally {
@@ -124,7 +126,7 @@ async function manualCheck(): Promise<void> {
   }
   await withStopSignal(async signal => {
     console.log("已加载登录快照。请在浏览器中手动测试，关闭测试标签页或按 Ctrl+C 退出。");
-    await ZhihuClient.openHomeForManualCheck({
+    await openHomeForManualCheck({
       storageStatePath, signal,
       onNavigation(status) {
         if (signal.aborted) return;

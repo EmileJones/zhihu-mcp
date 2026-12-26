@@ -3,7 +3,7 @@ import { CommentPanelState, type ReplyBatch, type RootCommentBatch } from "../co
 import { answerPage } from "../constant/pages.js";
 import type { AnswerDetail, GetAnswerInput } from "../entity/answer.js";
 import type { CommentReply, CommentSort, RootComment } from "../entity/comment.js";
-import type { ZhihuAnswerPage, ZhihuHomePage } from "../entity/page.js";
+import type { ZhihuAnswerPage, ZhihuHomePage } from "../page.js";
 import type { PageQuery, PageResult } from "../entity/pagination.js";
 import { ZhihuError } from "../error/index.js";
 import { afterResponse, scrollPage, visit } from "../utils/browser-page.js";

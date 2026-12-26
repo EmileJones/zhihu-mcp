@@ -1,6 +1,6 @@
 import { checkDeadline, remainingTime, requestTimeout, type PageSession } from "./browser/index.js";
 import { ZhihuError } from "./error/index.js";
-import type { ZhihuClientOptions } from "./entity/client.js";
+import type { ZhihuClientOptions } from "./entity/client-options.js";
 
 export type BrowserTabLease<Data> = {
   readonly id: Promise<string>;

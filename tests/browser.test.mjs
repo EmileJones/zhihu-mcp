@@ -17,7 +17,8 @@ import { loadConfig } from "../dist/config.js";
 import { createQrImageOutput, writeTerminalQrCode } from "../dist/app/qr-output.js";
 import { withZhihuTab } from "../dist/zhihu/zhihu-tab.js";
 import { createMcpServer, createZhihuTools } from "../dist/mcp/index.js";
-import { ZhihuClient } from "../dist/zhihu/index.js";
+import { PlaywrightZhihuClient } from "../dist/zhihu/impl/playwright-zhihu-client.js";
+import { loginInBrowser, loginWithQrCode } from "../dist/zhihu/index.js";
 
 const origin = "https://www.zhihu.com";
 const questionId = "2099463451399796522";
@@ -259,7 +260,7 @@ test("MCP reports a running browser task timeout before releasing the page slot"
     withPage: session.withPage.bind(session),
     closePage: session.closePage.bind(session),
   };
-  const operations = new ZhihuClient(browser,
+  const operations = new PlaywrightZhihuClient(browser,
     loadConfig({ ZHIHU_MAX_PAGES: "1", ZHIHU_BROWSER_TASK_TIMEOUT_SECONDS: "1" }));
   const server = createMcpServer([createZhihuTools(operations)]);
   const client = new Client({ name: "test", version: "1" });
@@ -296,7 +297,7 @@ test("login diagnostics require readable data from the first recommendation", {
 }, async () => {
   const session = await BrowserSession.launch(undefined, false);
   const config = loadConfig({ ZHIHU_MAX_PAGES: "1" });
-  const operations = new ZhihuClient(session, {
+  const operations = new PlaywrightZhihuClient(session, {
     ...config, browser: { ...config.browser, responseTimeoutMs: 1_000 },
   });
   const visited = [];
@@ -401,7 +402,7 @@ test("login saves a snapshot only after reaching a normal Zhihu page with a sess
     const signal = scenario === "cancel" ? AbortSignal.timeout(250) : undefined;
     try {
       const timeoutMs = scenario === "success" ? 2_000 : 250;
-      const login = ZhihuClient.loginInBrowser({ storageStatePath, timeoutMs, signal });
+      const login = loginInBrowser({ storageStatePath, timeoutMs, signal });
       if (scenario === "success") {
         await login;
         const state = JSON.parse(await readFile(storageStatePath, "utf8"));
@@ -455,7 +456,7 @@ test("QR login publishes each refreshed PNG once and the app renders and removes
   t.mock.method(console, "log", message => messages.push(message));
   const payloads = [];
   try {
-    await ZhihuClient.loginWithQrCode({
+    await loginWithQrCode({
       storageStatePath,
       timeoutMs: 10_000,
       async onQrCode({ mimeType, data }) {
@@ -664,7 +665,7 @@ test("MCP tools expire idle searches and read details after a document reload", 
       });
     });
     await browser.closePage(setupPageId);
-    zhihu = new ZhihuClient(browser, loadConfig({ ZHIHU_PAGE_IDLE_TTL_MS: "1800" }));
+    zhihu = new PlaywrightZhihuClient(browser, loadConfig({ ZHIHU_PAGE_IDLE_TTL_MS: "1800" }));
     server = createMcpServer([createZhihuTools(zhihu)]);
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
     await server.connect(serverTransport);

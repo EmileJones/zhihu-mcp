@@ -1,4 +1,7 @@
-export { ZhihuClient } from "./client.js";
+export type { ZhihuClient, ZhihuQueryClient } from "./client.js";
+export {
+  loginInBrowser, loginWithQrCode, openHomeForManualCheck, openZhihuClient,
+} from "./impl/playwright-zhihu-client.js";
 export { ZhihuError } from "./error/index.js";
 export { loginCheckFailure } from "./login-diagnostics.js";
 
@@ -6,7 +9,7 @@ export {
   answerDetail, answerSummary, getAnswerInput, listAnswersInput,
   type AnswerDetail, type AnswerSummary, type GetAnswerInput, type ListAnswersInput,
 } from "./entity/answer.js";
-export type { ZhihuClientOptions, ZhihuQueryClient } from "./entity/client.js";
+export type { ZhihuClientOptions } from "./entity/client-options.js";
 export {
   commentReply, listCommentsInput, listRepliesInput, rootComment,
   type CommentReply, type ListCommentsInput, type ListRepliesInput, type RootComment,

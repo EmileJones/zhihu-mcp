@@ -256,7 +256,10 @@ src/
 │       └── tool.ts              # 工具定义及注册接口
 └── zhihu/
     ├── index.ts                 # 知乎包入口
-    ├── client.ts                # ZhihuClient，查询、登录和会话生命周期
+    ├── client.ts                # 知乎查询和客户端生命周期接口
+    ├── page.ts                  # 六个页面的业务接口
+    ├── impl/
+    │   └── playwright-zhihu-client.ts # Playwright 客户端实现
     ├── image.ts                 # 下载并校验知乎 CDN 图片
     ├── login.ts                 # 等待登录、发布二维码、保存登录快照
     ├── login-diagnostics.ts     # 检查首页账号菜单和首条推荐内容
@@ -265,7 +268,7 @@ src/
     ├── comment-panel-state.ts   # 保存评论排序、续读及楼中楼状态
     ├── browser/                 # Chromium 启动、标签页调度和快照读写
     ├── constant/                # 站点域名、路径、选择器和图片限制
-    ├── entity/                  # 调用接口、请求和结果的类型及 schema
+    ├── entity/                  # 客户端配置、请求和结果的类型及 schema
     ├── error/                   # 知乎错误码和页面内部异常
     ├── pages/
     │   ├── home-page.ts         # 首页、发起搜索、打开首页推荐
@@ -277,10 +280,10 @@ src/
     └── utils/                  # 包内复用的浏览器、解析、分页和地址函数
 ```
 
-应用和 MCP 适配通过 [知乎包入口](src/zhihu/index.ts) 调用 `ZhihuClient`。二维码登录通过回调提供 PNG 数据，终端输出和临时图片文件由应用层处理。
+应用和 MCP 适配通过 [知乎包入口](src/zhihu/index.ts) 使用知乎服务。`openZhihuClient()` 返回 `ZhihuClient` 接口，具体实现由知乎包创建。二维码登录通过回调提供 PNG 数据，终端输出和临时图片文件由应用层处理。
 
 首页发起搜索时，`HomePage` 把当前标签页交给 `SearchPage`。登录检查复用 `HomePage` 打开首条推荐，并将标签页交给 `AnswerPage` 或 `ArticlePage`。MCP 按 ID 读取回答时也使用同一个 `AnswerPage` 类。`QuestionPage` 管理问题详情和回答列表，`AnswerPage` 通过 `CommentPanelState` 管理评论面板和楼中楼的分页状态。
 
-六个页面的业务接口集中在 [知乎页面契约](src/zhihu/entity/page.ts)。`ZhihuPage` 定义页面标识和打开方法，各页面接口列出自己的业务方法、参数和结果。页面对象通过 `ZhihuTab.run()` 在当前页面上操作，通过 `ZhihuTab.navigate()` 打开或切换页面。标签页在回调前后检查页面状态，原生 Playwright `Page` 只在回调中提供。登录探测允许同一登录流程跨文档跳转。
+六个页面的业务接口集中在 [知乎页面契约](src/zhihu/page.ts)。`ZhihuPage` 定义页面标识和打开方法，各页面接口列出自己的业务方法、参数和结果。页面对象通过 `ZhihuTab.run()` 在当前页面上操作，通过 `ZhihuTab.navigate()` 打开或切换页面。标签页在回调前后检查页面状态，原生 Playwright `Page` 只在回调中提供。登录探测允许同一登录流程跨文档跳转。
 
 `BrowserSession` 管 Chromium 会话，`BrowserTabPool` 管标签页的容量和租用，`CompletedListCache` 保存已经读完的查询结果。已部署的 `pageCache` 配置及环境变量继续适用。

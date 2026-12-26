@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { PaginatedResults } from "../utils/pagination.js";
 import { answerRef } from "./answer.js";
 import { imageReferences } from "./image.js";
 import { pageQueryShape } from "./pagination.js";
@@ -38,3 +39,8 @@ export type RootComment = z.infer<typeof rootComment>;
 export type ListCommentsInput = z.input<typeof listCommentsInput>;
 export type ListRepliesInput = z.input<typeof listRepliesInput>;
 export type CommentSort = z.output<typeof listCommentsInput>["sort"];
+
+export interface CompletedComments {
+  comments: Map<CommentSort, PaginatedResults<RootComment>>;
+  replies: Map<string, PaginatedResults<CommentReply>>;
+}

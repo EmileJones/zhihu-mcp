@@ -2,7 +2,7 @@ import type { Page, Response } from "playwright";
 import { questionPage } from "../constant/pages.js";
 import { zhihuOrigin } from "../constant/site.js";
 import type { AnswerSort, AnswerSummary } from "../entity/answer.js";
-import type { ZhihuHomePage, ZhihuQuestionPage } from "../entity/page.js";
+import type { ZhihuHomePage, ZhihuQuestionPage } from "../page.js";
 import type { PageQuery, PageResult, PageStopReason } from "../entity/pagination.js";
 import type { QuestionDetail } from "../entity/question.js";
 import { ZhihuError } from "../error/index.js";

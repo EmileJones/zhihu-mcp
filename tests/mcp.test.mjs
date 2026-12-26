@@ -6,7 +6,7 @@ import { z } from "zod";
 import { ZhihuError } from "../dist/zhihu/error/index.js";
 import { loadConfig } from "../dist/config.js";
 import { createMcpServer, createZhihuTools, defineTool } from "../dist/mcp/index.js";
-import { ZhihuClient } from "../dist/zhihu/index.js";
+import { PlaywrightZhihuClient } from "../dist/zhihu/impl/playwright-zhihu-client.js";
 import { createZhihuImageTool } from "../dist/mcp/zhihu-tools.js";
 import { downloadImage } from "../dist/zhihu/image.js";
 
@@ -101,7 +101,7 @@ test("MCP returns request_timeout while the browser is still creating the page",
       calls.push("closed");
     },
   };
-  const operations = new ZhihuClient(browser, loadConfig({ ZHIHU_BROWSER_TASK_TIMEOUT_SECONDS: "0.05" }));
+  const operations = new PlaywrightZhihuClient(browser, loadConfig({ ZHIHU_BROWSER_TASK_TIMEOUT_SECONDS: "0.05" }));
   const server = createMcpServer([createZhihuTools(operations)]);
   const client = new Client({ name: "test", version: "1" });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();

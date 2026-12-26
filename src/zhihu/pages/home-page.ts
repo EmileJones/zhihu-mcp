@@ -1,7 +1,7 @@
 import { errors, type Page } from "playwright";
 import { homepage } from "../constant/pages.js";
 import { articleOrigin, zhihuOrigin } from "../constant/site.js";
-import type { ZhihuAnswerPage, ZhihuArticlePage, ZhihuHomePage, ZhihuQuestionPage, ZhihuSearchPage } from "../entity/page.js";
+import type { ZhihuAnswerPage, ZhihuArticlePage, ZhihuHomePage, ZhihuQuestionPage, ZhihuSearchPage } from "../page.js";
 import { HomePageTimeoutError, ZhihuError } from "../error/index.js";
 import { checkPage, checkStatus, hasSessionCookie, visit } from "../utils/browser-page.js";
 import { normalizePageTimeout } from "../utils/browser-response.js";

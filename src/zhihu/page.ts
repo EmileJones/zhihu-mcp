@@ -1,8 +1,8 @@
-import type { PaginatedResults } from "../utils/pagination.js";
-import type { AnswerDetail, AnswerSort, AnswerSummary } from "./answer.js";
-import type { CommentReply, CommentSort, RootComment } from "./comment.js";
-import type { PageQuery, PageResult } from "./pagination.js";
-import type { QuestionDetail, QuestionHit } from "./question.js";
+import type { PaginatedResults } from "./utils/pagination.js";
+import type { AnswerDetail, AnswerSort, AnswerSummary } from "./entity/answer.js";
+import type { CommentReply, CommentSort, CompletedComments, RootComment } from "./entity/comment.js";
+import type { PageQuery, PageResult } from "./entity/pagination.js";
+import type { QuestionDetail, QuestionHit } from "./entity/question.js";
 
 export interface ZhihuPage<Kind extends string = string, Opened = unknown> {
   readonly kind: Kind;
@@ -28,11 +28,6 @@ export interface ZhihuQuestionPage extends ZhihuPage<"question", ZhihuQuestionPa
   readDetail(timeoutMs: number): Promise<QuestionDetail>;
   readAnswers(sort: AnswerSort, query: Required<PageQuery>, timeoutMs: number): Promise<PageResult<AnswerSummary>>;
   completedAnswers(sort: AnswerSort): PaginatedResults<AnswerSummary> | undefined;
-}
-
-export interface CompletedComments {
-  comments: Map<CommentSort, PaginatedResults<RootComment>>;
-  replies: Map<string, PaginatedResults<CommentReply>>;
 }
 
 export interface ZhihuAnswerPage extends ZhihuPage<"answer", ZhihuAnswerPage> {

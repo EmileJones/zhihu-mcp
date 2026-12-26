@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import type { Browser, BrowserContext, Page } from "playwright";
 import { launchChromium } from "./chromium.js";
-import type { PageOptions, PageSession, PageState } from "./entity/page.js";
+import type { PageOptions, PageState } from "./entity/page.js";
+import type { PageSession } from "./page-session.js";
 import { BrowserError } from "./error.js";
 import { loadStorageState, writeStorageState } from "./storage-state.js";
 import { checkDeadline, remainingTime, requestTimeout } from "./utils/deadline.js";

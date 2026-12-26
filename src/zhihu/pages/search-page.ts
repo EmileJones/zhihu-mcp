@@ -2,7 +2,7 @@ import { errors, type Response } from "playwright";
 import { searchPage } from "../constant/pages.js";
 import { zhihuOrigin } from "../constant/site.js";
 import { afterResponse, checkPage, scrollPage } from "../utils/browser-page.js";
-import type { ZhihuHomePage, ZhihuSearchPage } from "../entity/page.js";
+import type { ZhihuHomePage, ZhihuSearchPage } from "../page.js";
 import type { PageQuery, PageStopReason } from "../entity/pagination.js";
 import type { QuestionHit } from "../entity/question.js";
 import { ZhihuError } from "../error/index.js";

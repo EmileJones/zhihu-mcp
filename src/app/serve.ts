@@ -5,7 +5,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import type { AppConfig } from "../config.js";
 import { createMcpServer, createZhihuTools, type McpProvider } from "../mcp/index.js";
-import { ZhihuClient } from "../zhihu/index.js";
+import { openZhihuClient } from "../zhihu/index.js";
 
 async function startStdio(tools: McpProvider, close: () => Promise<void>): Promise<void> {
   const server = createMcpServer([tools]);
@@ -94,7 +94,7 @@ function reportError(context: string, error: unknown): void {
 }
 
 export async function serve(config: AppConfig, override?: AppConfig["server"]["transport"]): Promise<void> {
-  const zhihu = await ZhihuClient.open({ browser: config.browser, pageCache: config.pageCache });
+  const zhihu = await openZhihuClient({ browser: config.browser, pageCache: config.pageCache });
   let closing: Promise<void> | undefined;
   const close = (): Promise<void> => {
     closing ??= zhihu.close().catch(error => {
