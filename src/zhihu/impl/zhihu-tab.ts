@@ -3,14 +3,14 @@ import type { PageSession, PageState } from "./browser/index.js";
 import type { GetAnswerInput } from "../entity/answer.js";
 import type {
   ZhihuAnswerPage, ZhihuArticlePage, ZhihuHomePage, ZhihuPage, ZhihuQuestionPage, ZhihuSearchPage, ZhihuSignInPage,
-} from "../page.js";
+} from "./pages/page.js";
 import { ZhihuError } from "../error/index.js";
-import { AnswerPage } from "./pages/answer-page.js";
-import { ArticlePage } from "./pages/article-page.js";
-import { HomePage } from "./pages/home-page.js";
-import { QuestionPage } from "./pages/question-page.js";
-import { SearchPage } from "./pages/search-page.js";
-import { SignInPage } from "./pages/sign-in-page.js";
+import { AnswerPage } from "./pages/impl/answer-page.js";
+import { ArticlePage } from "./pages/impl/article-page.js";
+import { HomePage } from "./pages/impl/home-page.js";
+import { QuestionPage } from "./pages/impl/question-page.js";
+import { SearchPage } from "./pages/impl/search-page.js";
+import { SignInPage } from "./pages/impl/sign-in-page.js";
 
 export class ZhihuTab {
   readonly #page: Page;

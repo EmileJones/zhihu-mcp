@@ -1,7 +1,7 @@
-import type { AnswerDetail, AnswerSort, AnswerSummary } from "./entity/answer.js";
-import type { CommentReply, CommentSort, RootComment } from "./entity/comment.js";
-import type { PageQuery, PageResult } from "./entity/pagination.js";
-import type { QuestionDetail, QuestionHit } from "./entity/question.js";
+import type { AnswerDetail, AnswerSort, AnswerSummary } from "../../entity/answer.js";
+import type { CommentReply, CommentSort, RootComment } from "../../entity/comment.js";
+import type { PageQuery, PageResult } from "../../entity/pagination.js";
+import type { QuestionDetail, QuestionHit } from "../../entity/question.js";
 
 export interface CompletedPageResults<Item> {
   read(query: Required<PageQuery>): PageResult<Item>;

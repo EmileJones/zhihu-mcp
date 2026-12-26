@@ -1,16 +1,16 @@
 import { errors, type Response } from "playwright";
-import { searchPage } from "../constant/pages.js";
-import { zhihuOrigin } from "../constant/site.js";
-import { afterResponse, checkPage, scrollPage } from "../utils/browser-page.js";
-import type { ZhihuHomePage, ZhihuSearchPage } from "../../page.js";
-import type { PageQuery, PageStopReason } from "../../entity/pagination.js";
-import type { QuestionHit } from "../../entity/question.js";
-import { ZhihuError } from "../../error/index.js";
-import { PaginatedResults, readPageList } from "../utils/pagination.js";
-import { id, parseRichText, record, text } from "../utils/parse.js";
-import { questionUrl } from "../utils/urls.js";
-import { listPayload, normalizePageTimeout } from "../utils/browser-response.js";
-import type { ZhihuTab } from "../zhihu-tab.js";
+import { searchPage } from "../../constant/pages.js";
+import { zhihuOrigin } from "../../constant/site.js";
+import { afterResponse, checkPage, scrollPage } from "../../utils/browser-page.js";
+import type { ZhihuHomePage, ZhihuSearchPage } from "../page.js";
+import type { PageQuery, PageStopReason } from "../../../entity/pagination.js";
+import type { QuestionHit } from "../../../entity/question.js";
+import { ZhihuError } from "../../../error/index.js";
+import { PaginatedResults, readPageList } from "../../utils/pagination.js";
+import { id, parseRichText, record, text } from "../../utils/parse.js";
+import { questionUrl } from "../../utils/urls.js";
+import { listPayload, normalizePageTimeout } from "../../utils/browser-response.js";
+import type { ZhihuTab } from "../../zhihu-tab.js";
 
 export class SearchPage implements ZhihuSearchPage {
   readonly kind = "search";

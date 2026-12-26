@@ -257,7 +257,6 @@ src/
 └── zhihu/
     ├── index.ts                 # 知乎包入口
     ├── client.ts                # 知乎查询和客户端生命周期接口
-    ├── page.ts                  # 六个页面的业务接口
     ├── entity/                  # 客户端配置、请求、结果及 schema
     ├── error/                   # 知乎业务错误
     └── impl/
@@ -275,12 +274,14 @@ src/
         │   └── impl/            # Chromium 启动、会话、快照和超时工具
         ├── constant/            # 站点域名、路径、选择器和图片限制
         ├── pages/
-        │   ├── home-page.ts     # 首页、发起搜索、打开首页推荐
-        │   ├── search-page.ts   # 搜索结果与续读
-        │   ├── question-page.ts # 问题详情、回答排序与分页
-        │   ├── answer-page.ts   # 回答详情、评论和回复交互
-        │   ├── article-page.ts  # 专栏详情
-        │   └── sign-in-page.ts  # 登录页交互和二维码截图
+        │   ├── page.ts          # 六个页面的内部接口
+        │   └── impl/
+        │       ├── home-page.ts     # 首页、发起搜索、打开首页推荐
+        │       ├── search-page.ts   # 搜索结果与续读
+        │       ├── question-page.ts # 问题详情、回答排序与分页
+        │       ├── answer-page.ts   # 回答详情、评论和回复交互
+        │       ├── article-page.ts  # 专栏详情
+        │       └── sign-in-page.ts  # 登录页交互和二维码截图
         └── utils/              # 实现共享的浏览器、解析、分页和地址函数
 ```
 
@@ -288,6 +289,6 @@ src/
 
 首页发起搜索时，`HomePage` 把当前标签页交给 `SearchPage`。登录检查复用 `HomePage` 打开首条推荐，并将标签页交给 `AnswerPage` 或 `ArticlePage`。MCP 按 ID 读取回答时也使用同一个 `AnswerPage` 类。`QuestionPage` 管理问题详情和回答列表，`AnswerPage` 通过 `CommentPanelState` 管理评论面板和楼中楼的分页状态。
 
-六个页面的业务接口集中在 [知乎页面契约](src/zhihu/page.ts)。`ZhihuPage` 定义页面标识和打开方法，各页面接口列出自己的业务方法、参数和结果。页面对象通过 `ZhihuTab.run()` 在当前页面上操作，通过 `ZhihuTab.navigate()` 打开或切换页面。标签页在回调前后检查页面状态，原生 Playwright `Page` 只在回调中提供。登录探测允许同一登录流程跨文档跳转。
+六个页面的接口集中在 [pages/page.ts](src/zhihu/impl/pages/page.ts)，供 Playwright 客户端实现内部使用。查看具体页面的操作可以从 `pages/impl/` 下对应的页面类入手。`ZhihuPage` 定义页面标识和打开方法，各页面接口列出自己的业务方法、参数和结果。页面对象通过 `ZhihuTab.run()` 在当前页面上操作，通过 `ZhihuTab.navigate()` 打开或切换页面。标签页在回调前后检查页面状态，原生 Playwright `Page` 只在回调中提供。登录探测允许同一登录流程跨文档跳转。
 
 `BrowserSession` 管 Chromium 会话，`BrowserTabPool` 管标签页的容量和租用，`CompletedListCache` 保存已经读完的查询结果。已部署的 `pageCache` 配置及环境变量继续适用。

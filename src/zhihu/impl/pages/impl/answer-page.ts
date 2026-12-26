@@ -1,18 +1,18 @@
 import type { Response } from "playwright";
-import { CommentPanelState, type ReplyBatch, type RootCommentBatch } from "../comment-panel-state.js";
-import { answerPage } from "../constant/pages.js";
-import type { AnswerDetail, GetAnswerInput } from "../../entity/answer.js";
-import type { CommentReply, CommentSort, RootComment } from "../../entity/comment.js";
-import type { ZhihuAnswerPage, ZhihuHomePage } from "../../page.js";
-import type { PageQuery, PageResult } from "../../entity/pagination.js";
-import { ZhihuError } from "../../error/index.js";
-import { afterResponse, scrollPage, visit } from "../utils/browser-page.js";
-import { initialState, listPayload, normalizePageTimeout } from "../utils/browser-response.js";
-import { PaginatedResults } from "../utils/pagination.js";
-import { parseAnswerMetadata } from "../utils/parse-answer-metadata.js";
-import { count, date, id, parseRichText, record, rows, text, type RecordData } from "../utils/parse.js";
-import { answerUrl } from "../utils/urls.js";
-import type { ZhihuTab } from "../zhihu-tab.js";
+import { CommentPanelState, type ReplyBatch, type RootCommentBatch } from "../../comment-panel-state.js";
+import { answerPage } from "../../constant/pages.js";
+import type { AnswerDetail, GetAnswerInput } from "../../../entity/answer.js";
+import type { CommentReply, CommentSort, RootComment } from "../../../entity/comment.js";
+import type { ZhihuAnswerPage, ZhihuHomePage } from "../page.js";
+import type { PageQuery, PageResult } from "../../../entity/pagination.js";
+import { ZhihuError } from "../../../error/index.js";
+import { afterResponse, scrollPage, visit } from "../../utils/browser-page.js";
+import { initialState, listPayload, normalizePageTimeout } from "../../utils/browser-response.js";
+import { PaginatedResults } from "../../utils/pagination.js";
+import { parseAnswerMetadata } from "../../utils/parse-answer-metadata.js";
+import { count, date, id, parseRichText, record, rows, text, type RecordData } from "../../utils/parse.js";
+import { answerUrl } from "../../utils/urls.js";
+import type { ZhihuTab } from "../../zhihu-tab.js";
 
 export class AnswerPage implements ZhihuAnswerPage {
   readonly kind = "answer";

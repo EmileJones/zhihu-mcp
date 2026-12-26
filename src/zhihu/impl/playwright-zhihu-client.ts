@@ -5,7 +5,7 @@ import type { ZhihuClient } from "../client.js";
 import type { ZhihuClientOptions } from "../entity/client-options.js";
 import { listCommentsInput, listRepliesInput, type CommentReply, type ListCommentsInput, type ListRepliesInput, type RootComment } from "../entity/comment.js";
 import type { LoginOptions, LoginStatusResult, ManualHomeCheckOptions, QrLoginOptions } from "../entity/login.js";
-import type { CompletedPageResults, ZhihuAnswerPage, ZhihuQuestionPage, ZhihuSearchPage } from "../page.js";
+import type { CompletedPageResults, ZhihuAnswerPage, ZhihuQuestionPage, ZhihuSearchPage } from "./pages/page.js";
 import type { PageQuery, PageResult } from "../entity/pagination.js";
 import { searchQuestionsInput, zhihuId, type QuestionHit, type SearchQuestionsInput } from "../entity/question.js";
 import { ZhihuError } from "../error/index.js";
