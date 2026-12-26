@@ -2,27 +2,27 @@ import { errors, type Response } from "playwright";
 import { searchPage } from "../constant/pages.js";
 import { zhihuOrigin } from "../constant/site.js";
 import { afterResponse, checkPage, scrollPage } from "../utils/browser-page.js";
+import type { ZhihuHomePage, ZhihuSearchPage } from "../entity/page.js";
 import type { PageQuery, PageStopReason } from "../entity/pagination.js";
 import type { QuestionHit } from "../entity/question.js";
 import { ZhihuError } from "../error/index.js";
-import { Collection, readPageList } from "../utils/pagination.js";
+import { PaginatedResults, readPageList } from "../utils/pagination.js";
 import { id, parseRichText, record, text } from "../utils/parse.js";
 import { questionUrl } from "../utils/urls.js";
 import { listPayload, normalizePageTimeout } from "../utils/browser-response.js";
-import type { WorkPage } from "../work-page.js";
+import type { ZhihuTab } from "../zhihu-tab.js";
 
-export class SearchPage {
-  readonly results = new Collection<QuestionHit>(item => item.questionId);
+export class SearchPage implements ZhihuSearchPage {
+  readonly kind = "search";
+  readonly results = new PaginatedResults<QuestionHit>(item => item.questionId);
   stop?: PageStopReason;
   private searchUrl?: string;
-  private searchRevision?: number;
   private readonly offsets = new Set<string>();
 
-  constructor(private readonly work: WorkPage, readonly keyword: string) {}
+  constructor(private readonly tab: ZhihuTab, private readonly from: ZhihuHomePage, readonly keyword: string) {}
 
-  async start(timeout: number): Promise<this> {
-    const { page } = this.work;
-    return this.work.transition(this, async () => {
+  open(timeout: number): Promise<this> {
+    return this.tab.navigate(this, async page => {
       const input = page.locator(searchPage.input).first();
       const response = await afterResponse(page, searchPage.apiPath, params => this.matches(params), async () => {
         await input.fill(this.keyword, { timeout });
@@ -37,19 +37,16 @@ export class SearchPage {
         throw error;
       });
       this.searchUrl = page.url();
-      this.searchRevision = this.work.revision;
       await this.append(response, timeout);
       return this;
-    }).catch(error => {
+    }, this.from).catch(error => {
       throw normalizePageTimeout(error);
     });
   }
 
   read(query: Required<PageQuery>, timeout: number) {
-    const { page } = this.work;
-    const canContinue = this.work.isCurrent(this) && this.searchUrl === page.url() &&
-      this.searchRevision === this.work.revision;
-    return readPageList(this, query, canContinue, async () => {
+    return readPageList(this, query, this.tab.isCurrent(this), () => this.tab.run(this, async page => {
+      if (this.searchUrl !== page.url()) throw new ZhihuError("browser_unavailable", "The search page is no longer active");
       try {
         const response = await afterResponse(page, searchPage.apiPath,
           params => this.matches(params) && !this.offsets.has(params.get("offset") ?? ""),
@@ -58,7 +55,11 @@ export class SearchPage {
       } catch (error) {
         throw normalizePageTimeout(error);
       }
-    });
+    }));
+  }
+
+  completedResults() {
+    return this.results.end ? this.results : undefined;
   }
 
   private matches(params: URLSearchParams): boolean {

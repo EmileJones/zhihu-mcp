@@ -1,7 +1,7 @@
 import { BrowserError } from "./browser/index.js";
 import type { LoginStatusResult } from "./entity/login.js";
-import { HomePageTimeout, ZhihuError } from "./error/index.js";
-import type { HomePage } from "./pages/home-page.js";
+import { HomePageTimeoutError, ZhihuError } from "./error/index.js";
+import type { ZhihuHomePage } from "./entity/page.js";
 
 const messages = {
   logged_in: "知乎首页显示账号菜单，且已读取第一条推荐帖的数据。",
@@ -31,7 +31,7 @@ export function loginCheckFailure(error: unknown): LoginStatusResult {
   return loginStatus("unknown");
 }
 
-export async function inspectLogin(home: HomePage, timeout: number): Promise<LoginStatusResult> {
+export async function inspectLogin(home: ZhihuHomePage, timeout: number): Promise<LoginStatusResult> {
   let step = "等待知乎首页或账号菜单";
   try {
     if (!await home.hasSessionCookie()) return loginStatus("login_required");
@@ -41,7 +41,7 @@ export async function inspectLogin(home: HomePage, timeout: number): Promise<Log
     const post = await home.openFirstRecommendation(timeout);
     return loginStatus(await post?.readDetail(timeout) ? "logged_in" : "unknown");
   } catch (error) {
-    if (!(error instanceof HomePageTimeout)) throw error;
+    if (!(error instanceof HomePageTimeoutError)) throw error;
     return { status: "unknown", message: `${step}超时，未能确认登录状态。` };
   }
 }

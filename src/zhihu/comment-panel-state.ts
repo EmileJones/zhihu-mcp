@@ -1,6 +1,7 @@
 import type { CommentReply, CommentSort, RootComment } from "./entity/comment.js";
+import type { CompletedComments } from "./entity/page.js";
 import type { PageQuery, PageResult, PageStopReason } from "./entity/pagination.js";
-import { Collection, emptyPage, pageStop, readCached, readPageList } from "./utils/pagination.js";
+import { PaginatedResults, emptyPage, pageStop, readCached, readPageList } from "./utils/pagination.js";
 
 type CommentActions = {
   openRoots(sort: CommentSort): Promise<RootCommentBatch>;
@@ -10,18 +11,13 @@ type CommentActions = {
   isActive(): boolean;
 };
 
-export type CompletedComments = {
-  comments: Map<CommentSort, Collection<RootComment>>;
-  replies: Map<string, Collection<CommentReply>>;
-};
-
 type PanelView =
   | { kind: "closed" }
-  | { kind: "roots" | "replies"; roots: RootCommentList };
+  | { kind: "roots" | "replies"; roots: RootCommentListState };
 
-export class CommentPanel {
-  private readonly lists = new Map<CommentSort, RootCommentList>();
-  private readonly replies = new Map<string, ReplyList>();
+export class CommentPanelState {
+  private readonly lists = new Map<CommentSort, RootCommentListState>();
+  private readonly replies = new Map<string, ReplyListState>();
   private view: PanelView = { kind: "closed" };
 
   async readRoots(
@@ -61,7 +57,7 @@ export class CommentPanel {
     const root = roots.findRoot(rootId);
     if (!root) return emptyPage(query, "continuation_unavailable");
 
-    const list = new ReplyList(root);
+    const list = new ReplyListState(root);
     if (!list.results.end) {
       this.view = { kind: "replies", roots };
       try {
@@ -84,11 +80,11 @@ export class CommentPanel {
 
     for (const root of roots) {
       if (root.repliesComplete === true && !this.replies.has(root.commentId)) {
-        this.replies.set(root.commentId, new ReplyList(root));
+        this.replies.set(root.commentId, new ReplyListState(root));
       }
     }
-    const comments = new Map<CommentSort, Collection<RootComment>>();
-    const replies = new Map<string, Collection<CommentReply>>();
+    const comments = new Map<CommentSort, PaginatedResults<RootComment>>();
+    const replies = new Map<string, PaginatedResults<CommentReply>>();
     for (const [sort, list] of this.lists) {
       if (list.results.end) comments.set(sort, list.results);
     }
@@ -98,10 +94,10 @@ export class CommentPanel {
     return { comments, replies };
   }
 
-  private async openRoots(sort: CommentSort, actions: CommentActions): Promise<RootCommentList> {
+  private async openRoots(sort: CommentSort, actions: CommentActions): Promise<RootCommentListState> {
     this.view = { kind: "closed" };
     const batch = await actions.openRoots(sort);
-    const list = new RootCommentList(actions.revision());
+    const list = new RootCommentListState(actions.revision());
     list.append(batch);
     this.lists.set(sort, list);
     this.view = { kind: "roots", roots: list };
@@ -115,8 +111,8 @@ export type RootCommentBatch = {
   offset?: string;
 };
 
-class RootCommentList {
-  readonly results = new Collection<RootComment>(item => item.commentId);
+class RootCommentListState {
+  readonly results = new PaginatedResults<RootComment>(item => item.commentId);
   readonly offsets = new Set<string>();
   private readonly roots = new Map<string, RootComment>();
   stop?: PageStopReason;
@@ -142,8 +138,8 @@ export type ReplyBatch = {
   end: boolean;
 };
 
-class ReplyList {
-  readonly results = new Collection<CommentReply>(item => item.commentId);
+class ReplyListState {
+  readonly results = new PaginatedResults<CommentReply>(item => item.commentId);
   stop?: PageStopReason;
 
   constructor(root: RootComment) {

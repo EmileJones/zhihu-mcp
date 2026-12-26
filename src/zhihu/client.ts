@@ -1,33 +1,30 @@
 import { beforeDeadline, BrowserError, BrowserSession, checkDeadline, type PageSession } from "./browser/index.js";
+import { BrowserTabPool } from "./browser-tab-pool.js";
 import { getAnswerInput, listAnswersInput, type AnswerSummary, type GetAnswerInput, type ListAnswersInput } from "./entity/answer.js";
 import type { ZhihuClientOptions, ZhihuQueryClient } from "./entity/client.js";
 import { listCommentsInput, listRepliesInput, type CommentReply, type ListCommentsInput, type ListRepliesInput, type RootComment } from "./entity/comment.js";
 import type { LoginOptions, LoginStatusResult, ManualHomeCheckOptions, QrLoginOptions } from "./entity/login.js";
+import type { ZhihuAnswerPage, ZhihuQuestionPage, ZhihuSearchPage } from "./entity/page.js";
 import type { PageQuery, PageResult } from "./entity/pagination.js";
 import { searchQuestionsInput, zhihuId, type QuestionHit, type SearchQuestionsInput } from "./entity/question.js";
 import { ZhihuError } from "./error/index.js";
 import { downloadImage } from "./image.js";
 import { inspectLogin, loginCheckFailure } from "./login-diagnostics.js";
 import { runZhihuLogin } from "./login.js";
-import { PageCache } from "./page-cache.js";
-import type { AnswerPage } from "./pages/answer-page.js";
-import type { QuestionPage } from "./pages/question-page.js";
-import type { SearchPage } from "./pages/search-page.js";
-import { emptyPage, pageStop, type Collection } from "./utils/pagination.js";
-import { withZhihuPage, type ZhihuWorkPage } from "./work-page.js";
+import { emptyPage, pageStop, type PaginatedResults } from "./utils/pagination.js";
+import { withZhihuTab, type ZhihuTabBinding, type ZhihuTabPages } from "./zhihu-tab.js";
 
-type PageKey = string | symbol;
-type PageData = {
-  work?: ZhihuWorkPage;
+type TabKey = string | symbol;
+type TabQueryState = ZhihuTabBinding & {
   finished?: boolean;
-  search?: SearchPage;
-  question?: QuestionPage;
-  answer?: AnswerPage;
+  search?: ZhihuSearchPage;
+  question?: ZhihuQuestionPage;
+  answer?: ZhihuAnswerPage;
 };
-type PageTask<Result> = (work: ZhihuWorkPage, data: PageData, deadlineMs: number) => Promise<Result>;
+type TabTask<Result> = (tab: ZhihuTabPages, data: TabQueryState, deadlineMs: number) => Promise<Result>;
 
-class CompletedLists<Item> {
-  private readonly entries = new Map<string, { results: Collection<Item>; expiresAt: number }>();
+class CompletedListCache<Item> {
+  private readonly entries = new Map<string, { results: PaginatedResults<Item>; expiresAt: number }>();
 
   constructor(private readonly config: ZhihuClientOptions["pageCache"]) {}
 
@@ -40,7 +37,7 @@ class CompletedLists<Item> {
     return entry.results.read(query);
   }
 
-  remember(key: string, results: Collection<Item>): void {
+  remember(key: string, results: PaginatedResults<Item>): void {
     this.entries.delete(key);
     this.entries.set(key, { results, expiresAt: performance.now() + this.config.idleTtlMs });
     if (this.entries.size > this.config.maxPages) {
@@ -55,21 +52,21 @@ class CompletedLists<Item> {
 }
 
 export class ZhihuClient implements ZhihuQueryClient {
-  private readonly pages: PageCache<PageKey, PageData>;
-  private readonly completedSearches: CompletedLists<QuestionHit>;
-  private readonly completedAnswers: CompletedLists<AnswerSummary>;
-  private readonly completedComments: CompletedLists<RootComment>;
-  private readonly completedReplies: CompletedLists<CommentReply>;
+  private readonly tabs: BrowserTabPool<TabKey, TabQueryState>;
+  private readonly completedSearches: CompletedListCache<QuestionHit>;
+  private readonly completedAnswers: CompletedListCache<AnswerSummary>;
+  private readonly completedComments: CompletedListCache<RootComment>;
+  private readonly completedReplies: CompletedListCache<CommentReply>;
   private ownedBrowser?: BrowserSession;
   private closing?: Promise<void>;
 
   /** @internal Use ZhihuClient.open in application code. */
   constructor(private readonly browser: PageSession, private readonly config: ZhihuClientOptions) {
-    this.pages = new PageCache(browser, config.pageCache);
-    this.completedSearches = new CompletedLists(config.pageCache);
-    this.completedAnswers = new CompletedLists(config.pageCache);
-    this.completedComments = new CompletedLists(config.pageCache);
-    this.completedReplies = new CompletedLists(config.pageCache);
+    this.tabs = new BrowserTabPool(browser, config.pageCache);
+    this.completedSearches = new CompletedListCache(config.pageCache);
+    this.completedAnswers = new CompletedListCache(config.pageCache);
+    this.completedComments = new CompletedListCache(config.pageCache);
+    this.completedReplies = new CompletedListCache(config.pageCache);
   }
 
   static async open(options: ZhihuClientOptions): Promise<ZhihuClient> {
@@ -96,7 +93,7 @@ export class ZhihuClient implements ZhihuQueryClient {
     try {
       if (signal?.aborted) return;
       const pageId = await browser.createPage(stop);
-      const navigation = withZhihuPage(browser, pageId, undefined, work => work.home().openForManualCheck(20_000))
+      const navigation = withZhihuTab(browser, pageId, undefined, tab => tab.home().openForManualCheck(20_000))
         .catch(() => undefined)
         .then(status => {
           if (!signal?.aborted) onNavigation?.(status);
@@ -110,7 +107,7 @@ export class ZhihuClient implements ZhihuQueryClient {
 
   async checkLogin(): Promise<LoginStatusResult> {
     try {
-      return await this.runPage(Symbol(), true, work => inspectLogin(work.home(), this.responseTimeout));
+      return await this.runInTab(Symbol(), true, tab => inspectLogin(tab.home(), this.responseTimeout));
     } catch (error) {
       return loginCheckFailure(error);
     }
@@ -119,11 +116,11 @@ export class ZhihuClient implements ZhihuQueryClient {
   async searchQuestions(input: SearchQuestionsInput): Promise<PageResult<QuestionHit>> {
     const { keyword, ...query } = searchQuestionsInput.parse(input);
     const key = `search:${keyword}`;
-    return this.runList(key, key, query, this.completedSearches, async (work, data, deadlineMs) => {
+    return this.runList(key, key, query, this.completedSearches, async (tab, data, deadlineMs) => {
       if (!data.search) {
         if (query.offset !== 0) return emptyPage(query, "offset_not_loaded");
         try {
-          const home = await work.home().openForSearch(this.responseTimeout);
+          const home = await tab.home().openForSearch(this.responseTimeout);
           data.search = await home.submitSearch(keyword, this.responseTimeout);
         } catch (error) {
           return emptyPage(query, pageStop(error));
@@ -131,8 +128,9 @@ export class ZhihuClient implements ZhihuQueryClient {
       }
       const result = await data.search.read(query, this.responseTimeout);
       checkDeadline(deadlineMs);
-      if (data.search.results.end) {
-        this.completedSearches.remember(key, data.search.results);
+      const completed = data.search.completedResults();
+      if (completed) {
+        this.completedSearches.remember(key, completed);
         data.finished = true;
       }
       return result;
@@ -141,8 +139,8 @@ export class ZhihuClient implements ZhihuQueryClient {
 
   async getQuestion(questionId: string) {
     const validated = zhihuId.parse(questionId);
-    return this.runPage(Symbol(), true, async work => {
-      const question = await work.question(validated).open(this.responseTimeout);
+    return this.runInTab(Symbol(), true, async tab => {
+      const question = await tab.question(validated).open(this.responseTimeout);
       return question.readDetail(this.responseTimeout);
     });
   }
@@ -150,8 +148,8 @@ export class ZhihuClient implements ZhihuQueryClient {
   async listAnswers(input: ListAnswersInput): Promise<PageResult<AnswerSummary>> {
     const { questionId, sort, ...query } = listAnswersInput.parse(input);
     const key = `answers:${questionId}:${sort}`;
-    return this.runList(key, key, query, this.completedAnswers, async (work, data, deadlineMs) => {
-      const question = data.question ??= work.question(questionId);
+    return this.runList(key, key, query, this.completedAnswers, async (tab, data, deadlineMs) => {
+      const question = data.question ??= tab.question(questionId);
       const result = await question.readAnswers(sort, query, this.responseTimeout);
       checkDeadline(deadlineMs);
       const completed = question.completedAnswers(sort);
@@ -165,8 +163,8 @@ export class ZhihuClient implements ZhihuQueryClient {
 
   async getAnswer(input: GetAnswerInput) {
     const ref = getAnswerInput.parse(input);
-    return this.runPage(Symbol(), true, async work => {
-      const answer = await work.answer(ref).open(this.responseTimeout);
+    return this.runInTab(Symbol(), true, async tab => {
+      const answer = await tab.answer(ref).open(this.responseTimeout);
       return answer.readDetail(this.responseTimeout);
     });
   }
@@ -174,8 +172,8 @@ export class ZhihuClient implements ZhihuQueryClient {
   async listComments(input: ListCommentsInput): Promise<PageResult<RootComment>> {
     const { questionId, answerId, sort, ...query } = listCommentsInput.parse(input);
     const key = `comments:${questionId}:${answerId}`;
-    return this.runList(key, `${key}:${sort}`, query, this.completedComments, async (work, data, deadlineMs) => {
-      const answer = data.answer ??= work.answer({ questionId, answerId });
+    return this.runList(key, `${key}:${sort}`, query, this.completedComments, async (tab, data, deadlineMs) => {
+      const answer = data.answer ??= tab.answer({ questionId, answerId });
       data.finished = false;
       const result = await answer.readComments(sort, query, this.responseTimeout);
       checkDeadline(deadlineMs);
@@ -187,8 +185,8 @@ export class ZhihuClient implements ZhihuQueryClient {
   async listCommentReplies(input: ListRepliesInput): Promise<PageResult<CommentReply>> {
     const { questionId, answerId, rootCommentId, ...query } = listRepliesInput.parse(input);
     const key = `comments:${questionId}:${answerId}`;
-    return this.runList(key, `${key}:${rootCommentId}`, query, this.completedReplies, async (work, data, deadlineMs) => {
-      const answer = data.answer ??= work.answer({ questionId, answerId });
+    return this.runList(key, `${key}:${rootCommentId}`, query, this.completedReplies, async (tab, data, deadlineMs) => {
+      const answer = data.answer ??= tab.answer({ questionId, answerId });
       const result = await answer.readReplies(rootCommentId, query, this.responseTimeout);
       checkDeadline(deadlineMs);
       data.finished = this.cacheCompletedComments(key, answer);
@@ -201,13 +199,13 @@ export class ZhihuClient implements ZhihuQueryClient {
   }
 
   private runList<Item>(
-    pageKey: string, resultKey: string, query: Required<PageQuery>, completed: CompletedLists<Item>,
-    task: PageTask<PageResult<Item>>,
+    pageKey: string, resultKey: string, query: Required<PageQuery>, completed: CompletedListCache<Item>,
+    task: TabTask<PageResult<Item>>,
   ): Promise<PageResult<Item>> {
-    this.pages.checkOpen();
+    this.tabs.checkOpen();
     const cached = completed.read(resultKey, query);
     if (cached) return Promise.resolve(cached);
-    return this.runPage(pageKey, query.offset === 0, task,
+    return this.runInTab(pageKey, query.offset === 0, task,
       () => completed.read(resultKey, query) ?? emptyPage(query, "offset_not_loaded"));
   }
 
@@ -221,7 +219,7 @@ export class ZhihuClient implements ZhihuQueryClient {
 
   private async closeResources(): Promise<void> {
     try {
-      await this.pages.close();
+      await this.tabs.close();
     } finally {
       this.completedSearches.clear();
       this.completedAnswers.clear();
@@ -231,12 +229,12 @@ export class ZhihuClient implements ZhihuQueryClient {
     }
   }
 
-  private async runPage<Result>(
-    key: PageKey, create: boolean, task: PageTask<Result>, onMissing?: () => Result,
+  private async runInTab<Result>(
+    key: TabKey, create: boolean, task: TabTask<Result>, onMissing?: () => Result,
   ): Promise<Result> {
     const timeoutSeconds = this.config.pageCache.taskTimeoutSeconds;
     const deadlineMs = performance.now() + timeoutSeconds * 1_000;
-    const entry = await this.pages.acquire(key, create, timeoutSeconds);
+    const entry = await this.tabs.acquire(key, create, timeoutSeconds);
     if (!entry) {
       checkDeadline(deadlineMs);
       if (onMissing) return onMissing();
@@ -246,24 +244,24 @@ export class ZhihuClient implements ZhihuQueryClient {
     let timedOut = false;
     try {
       const id = await beforeDeadline(entry.id, deadlineMs);
-      this.pages.checkOpen();
+      this.tabs.checkOpen();
       checkDeadline(deadlineMs);
       pageReady = true;
       const remainingSeconds = (deadlineMs - performance.now()) / 1_000;
-      return await withZhihuPage(this.browser, id, remainingSeconds,
-        work => task(work, entry.data, deadlineMs), entry.data);
+      return await withZhihuTab(this.browser, id, remainingSeconds,
+        tab => task(tab, entry.data, deadlineMs), entry.data);
     } catch (error) {
       timedOut = (error instanceof BrowserError || error instanceof ZhihuError) && error.code === "request_timeout";
       throw error;
     } finally {
       const keep = pageReady && typeof key === "string" && !entry.data.finished;
-      const release = this.pages.release(key, entry, keep);
+      const release = this.tabs.release(key, entry, keep);
       if (timedOut) void release.catch(() => undefined);
       else await beforeDeadline(release, deadlineMs);
     }
   }
 
-  private cacheCompletedComments(key: string, answer: AnswerPage): boolean {
+  private cacheCompletedComments(key: string, answer: ZhihuAnswerPage): boolean {
     const completed = answer.completedComments();
     if (!completed) return false;
     for (const [sort, results] of completed.comments) this.completedComments.remember(`${key}:${sort}`, results);

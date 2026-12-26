@@ -2,12 +2,12 @@ import { checkDeadline, remainingTime, requestTimeout, type PageSession } from "
 import { ZhihuError } from "./error/index.js";
 import type { ZhihuClientOptions } from "./entity/client.js";
 
-export type PageLease<Data> = {
+export type BrowserTabLease<Data> = {
   readonly id: Promise<string>;
   readonly data: Partial<Data>;
 };
 
-type Slot<Data> = PageLease<Data> & {
+type Slot<Data> = BrowserTabLease<Data> & {
   active: number;
   timer?: ReturnType<typeof setTimeout>;
   closing?: Promise<void>;
@@ -18,11 +18,11 @@ type Request<Key, Data> = {
   create: boolean;
   deadlineMs?: number;
   timer?: ReturnType<typeof setTimeout>;
-  resolve: (page?: PageLease<Data>) => void;
+  resolve: (page?: BrowserTabLease<Data>) => void;
   reject: (error: unknown) => void;
 };
 
-export class PageCache<Key, Data> {
+export class BrowserTabPool<Key, Data> {
   private readonly slots = new Map<Key, Slot<Data>>();
   private readonly idle = new Map<Key, Slot<Data>>();
   private readonly waiting = new Set<Request<Key, Data>>();
@@ -33,9 +33,9 @@ export class PageCache<Key, Data> {
     private readonly config: ZhihuClientOptions["pageCache"],
   ) {}
 
-  acquire(key: Key, create: true, timeoutSeconds?: number): Promise<PageLease<Data>>;
-  acquire(key: Key, create: boolean, timeoutSeconds?: number): Promise<PageLease<Data> | undefined>;
-  acquire(key: Key, create: boolean, timeoutSeconds?: number): Promise<PageLease<Data> | undefined> {
+  acquire(key: Key, create: true, timeoutSeconds?: number): Promise<BrowserTabLease<Data>>;
+  acquire(key: Key, create: boolean, timeoutSeconds?: number): Promise<BrowserTabLease<Data> | undefined>;
+  acquire(key: Key, create: boolean, timeoutSeconds?: number): Promise<BrowserTabLease<Data> | undefined> {
     const deadlineMs = timeoutSeconds === undefined ? undefined : performance.now() + timeoutSeconds * 1_000;
     return new Promise((resolve, reject) => {
       this.checkOpen();
@@ -54,7 +54,7 @@ export class PageCache<Key, Data> {
     });
   }
 
-  async release(key: Key, page: PageLease<Data>, keep: boolean): Promise<void> {
+  async release(key: Key, page: BrowserTabLease<Data>, keep: boolean): Promise<void> {
     const slot = this.slots.get(key);
     if (slot !== page || this.closing) return;
     slot.active--;

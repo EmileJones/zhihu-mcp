@@ -1,106 +1,95 @@
-import { errors } from "playwright";
+import { errors, type Page } from "playwright";
 import { homepage } from "../constant/pages.js";
 import { articleOrigin, zhihuOrigin } from "../constant/site.js";
-import { checkPage, checkStatus, visit } from "../utils/browser-page.js";
-import { HomePageTimeout, ZhihuError } from "../error/index.js";
-import type { AnswerPage } from "./answer-page.js";
-import { ArticlePage } from "./article-page.js";
-import type { QuestionPage } from "./question-page.js";
+import type { ZhihuAnswerPage, ZhihuArticlePage, ZhihuHomePage, ZhihuQuestionPage, ZhihuSearchPage } from "../entity/page.js";
+import { HomePageTimeoutError, ZhihuError } from "../error/index.js";
+import { checkPage, checkStatus, hasSessionCookie, visit } from "../utils/browser-page.js";
 import { normalizePageTimeout } from "../utils/browser-response.js";
-import type { SearchPage } from "./search-page.js";
-import { hasSessionCookie } from "./sign-in-page.js";
-import type { WorkPage } from "../work-page.js";
+import type { ZhihuTab } from "../zhihu-tab.js";
 
-export class HomePage {
-  constructor(private readonly work: WorkPage) {}
+export class HomePage implements ZhihuHomePage {
+  readonly kind = "home";
 
-  hasSessionCookie(): Promise<boolean> {
-    return hasSessionCookie(this.work.page);
+  constructor(private readonly tab: ZhihuTab) {}
+
+  async hasSessionCookie(): Promise<boolean> {
+    return hasSessionCookie(await this.tab.readCookies(zhihuOrigin));
   }
 
   async open(timeout: number): Promise<this> {
-    await this.work.transition(this, () => this.withDiagnosticTimeout(async () => {
-      const response = await this.navigate(timeout);
-      await checkPage(this.work.page);
+    await this.tab.navigate(this, page => this.withDiagnosticTimeout(page, async () => {
+      const response = await this.navigate(page, timeout);
+      await checkPage(page);
       if (!response) throw new ZhihuError("unexpected_response", "Navigation returned no document response");
       checkStatus(response.status());
-      if (!this.isHomepage()) throw new ZhihuError("unexpected_response", "Navigation did not open the Zhihu homepage");
+      if (!this.isHomepage(page)) throw new ZhihuError("unexpected_response", "Navigation did not open the Zhihu homepage");
     }));
     return this;
   }
 
-  async openForManualCheck(timeout: number): Promise<number | undefined> {
-    return (await this.navigate(timeout))?.status();
+  openForManualCheck(timeout: number): Promise<number | undefined> {
+    return this.tab.navigate(this, async page => (await this.navigate(page, timeout))?.status());
   }
 
   async openForSearch(timeout: number): Promise<this> {
     try {
-      await this.work.transition(this, () => visit(this.work.page, homepage.path, timeout));
+      await this.tab.navigate(this, page => visit(page, homepage.path, timeout));
     } catch (error) {
       throw normalizePageTimeout(error);
     }
     return this;
   }
 
-  submitSearch(keyword: string, timeout: number): Promise<SearchPage> {
-    this.work.assertCurrent(this);
-    return this.work.search(keyword).start(timeout);
+  submitSearch(keyword: string, timeout: number): Promise<ZhihuSearchPage> {
+    return this.tab.search(this, keyword).open(timeout);
   }
 
   waitForAccountMenu(timeout: number): Promise<boolean> {
-    this.work.assertCurrent(this);
-    return this.withDiagnosticTimeout(async () => {
-      const page = this.work.page;
+    return this.tab.run(this, page => this.withDiagnosticTimeout(page, async () => {
       await page.locator(homepage.accountMenu).first().waitFor({ state: "visible", timeout });
       await checkPage(page);
-      return this.isHomepage();
-    });
+      return this.isHomepage(page);
+    }));
   }
 
-  openFirstRecommendation(timeout: number): Promise<QuestionPage | AnswerPage | ArticlePage | undefined> {
-    this.work.assertCurrent(this);
-    return this.withDiagnosticTimeout(async () => {
-      const page = this.work.page;
-      const url = new URL(page.url());
+  async openFirstRecommendation(timeout: number): Promise<ZhihuQuestionPage | ZhihuAnswerPage | ZhihuArticlePage | undefined> {
+    const target = await this.tab.run(this, page => this.withDiagnosticTimeout(page, async () => {
       const firstCard = page.locator(homepage.recommendation).first();
       const title = firstCard.locator(homepage.recommendationLink).first();
       await title.waitFor({ state: "visible", timeout });
       const href = await title.getAttribute("href", { timeout });
-      if (!href) return undefined;
-      const target = new URL(href, url);
-
-      if (target.origin === zhihuOrigin) {
-        const match = homepage.questionOrAnswerPath.exec(target.pathname);
-        if (!match) return undefined;
-        const [, questionId, answerId] = match;
-        const post = answerId ? this.work.answer({ questionId, answerId }) : this.work.question(questionId);
-        return post.open(timeout);
-      }
-      if (target.origin === articleOrigin) {
-        const articleId = homepage.articlePath.exec(target.pathname)?.[1];
-        if (articleId) return new ArticlePage(this.work, articleId).open(timeout);
-      }
-    });
+      return href ? new URL(href, page.url()) : undefined;
+    }));
+    if (target?.origin === zhihuOrigin) {
+      const match = homepage.questionOrAnswerPath.exec(target.pathname);
+      if (!match) return undefined;
+      const [, questionId, answerId] = match;
+      const post = answerId ? this.tab.answer({ questionId, answerId }) : this.tab.question(questionId);
+      return post.open(timeout, this);
+    }
+    if (target?.origin === articleOrigin) {
+      const articleId = homepage.articlePath.exec(target.pathname)?.[1];
+      if (articleId) return this.tab.article(articleId).open(timeout, this);
+    }
   }
 
-  private navigate(timeout: number) {
-    return this.work.page.goto(`${zhihuOrigin}${homepage.path}`, { waitUntil: "domcontentloaded", timeout });
+  private navigate(page: Page, timeout: number) {
+    return page.goto(`${zhihuOrigin}${homepage.path}`, { waitUntil: "domcontentloaded", timeout });
   }
 
-  private isHomepage(): boolean {
-    const url = new URL(this.work.page.url());
+  private isHomepage(page: Page): boolean {
+    const url = new URL(page.url());
     return url.origin === zhihuOrigin && url.pathname === homepage.path;
   }
 
-  private async withDiagnosticTimeout<T>(operation: () => Promise<T>): Promise<T> {
+  private async withDiagnosticTimeout<T>(page: Page, operation: () => Promise<T>): Promise<T> {
     try {
       return await operation();
     } catch (error) {
       if (!(error instanceof errors.TimeoutError)) throw error;
-      const page = this.work.page;
       const origin = new URL(page.url()).origin;
       if (origin === zhihuOrigin || origin === articleOrigin) await checkPage(page, origin);
-      throw new HomePageTimeout(error.message, { cause: error });
+      throw new HomePageTimeoutError(error.message, { cause: error });
     }
   }
 }

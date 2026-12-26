@@ -1,49 +1,50 @@
-import { errors, type Page } from "playwright";
+import { errors } from "playwright";
 import { signInPage } from "../constant/pages.js";
-import { sessionCookieName, zhihuOrigin } from "../constant/site.js";
-import { checkPage } from "../utils/browser-page.js";
+import { zhihuOrigin } from "../constant/site.js";
+import type { ZhihuSignInPage } from "../entity/page.js";
 import { ZhihuError } from "../error/index.js";
-import type { WorkPage } from "../work-page.js";
+import { checkPage, hasSessionCookie } from "../utils/browser-page.js";
+import type { ZhihuTab } from "../zhihu-tab.js";
 
-export async function hasSessionCookie(page: Page): Promise<boolean> {
-  const cookies = await page.context().cookies(zhihuOrigin);
-  return cookies.some(cookie => cookie.name === sessionCookieName && cookie.value !== "");
-}
+export class SignInPage implements ZhihuSignInPage {
+  readonly kind = "sign-in";
 
-export class SignInPage {
-  constructor(private readonly work: WorkPage) {}
+  constructor(private readonly tab: ZhihuTab) {}
 
   open(timeout: number): Promise<number | undefined> {
-    return this.work.transition(this, async () => {
-      const response = await this.work.page.goto(`${zhihuOrigin}${signInPage.path}`, { waitUntil: "domcontentloaded", timeout });
+    return this.tab.navigate(this, async page => {
+      const response = await page.goto(`${zhihuOrigin}${signInPage.path}`, { waitUntil: "domcontentloaded", timeout })
+        .catch(() => undefined);
       return response?.status();
     });
   }
 
-  async isLoggedIn(): Promise<boolean> {
-    const page = this.work.page;
-    if (!await hasSessionCookie(page)) return false;
-    const url = page.url();
-    try {
-      await checkPage(page);
-    } catch (error) {
-      if (page.url() !== url) return false;
-      if (error instanceof ZhihuError && ["login_required", "verification_required", "unexpected_response"]
-        .includes(error.code)) return false;
-      throw error;
-    }
-    return page.url() === url;
+  isLoggedIn(): Promise<boolean> {
+    return this.tab.runDuringSignIn(this, async page => {
+      if (!hasSessionCookie(await page.context().cookies(zhihuOrigin))) return false;
+      const url = page.url();
+      try {
+        await checkPage(page);
+      } catch (error) {
+        if (page.url() !== url) return false;
+        if (error instanceof ZhihuError && ["login_required", "verification_required", "unexpected_response"]
+          .includes(error.code)) return false;
+        throw error;
+      }
+      return page.url() === url;
+    });
   }
 
-  async captureQrCode(): Promise<Buffer | undefined> {
-    const page = this.work.page;
-    const url = page.url();
-    if (new URL(url).origin !== zhihuOrigin) return undefined;
-    const canvas = page.locator(signInPage.qrCanvas);
-    try {
-      if (await canvas.isVisible()) return await canvas.screenshot({ timeout: 1_500 });
-    } catch (error) {
-      if (!(error instanceof errors.TimeoutError) && page.url() === url && !page.isClosed()) throw error;
-    }
+  captureQrCode(): Promise<Buffer | undefined> {
+    return this.tab.runDuringSignIn(this, async page => {
+      const url = page.url();
+      if (new URL(url).origin !== zhihuOrigin) return undefined;
+      const canvas = page.locator(signInPage.qrCanvas);
+      try {
+        if (await canvas.isVisible()) return await canvas.screenshot({ timeout: 1_500 });
+      } catch (error) {
+        if (!(error instanceof errors.TimeoutError) && page.url() === url && !page.isClosed()) throw error;
+      }
+    });
   }
 }

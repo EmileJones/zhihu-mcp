@@ -1,39 +1,45 @@
-import type { Response } from "playwright";
+import type { Page, Response } from "playwright";
 import { questionPage } from "../constant/pages.js";
 import { zhihuOrigin } from "../constant/site.js";
 import type { AnswerSort, AnswerSummary } from "../entity/answer.js";
+import type { ZhihuHomePage, ZhihuQuestionPage } from "../entity/page.js";
 import type { PageQuery, PageResult, PageStopReason } from "../entity/pagination.js";
 import type { QuestionDetail } from "../entity/question.js";
 import { ZhihuError } from "../error/index.js";
 import { afterResponse, checkPage, checkStatus, scrollPage, visit } from "../utils/browser-page.js";
 import { initialState, listPayload, normalizePageTimeout, pageStopFromBrowser } from "../utils/browser-response.js";
-import { Collection, emptyPage, readPageList } from "../utils/pagination.js";
+import { PaginatedResults, emptyPage, readPageList } from "../utils/pagination.js";
 import { parseAnswerMetadata } from "../utils/parse-answer-metadata.js";
 import { count, id, parseJson, parseRichText, record, rows, text, type RecordData } from "../utils/parse.js";
 import { questionUrl } from "../utils/urls.js";
-import type { WorkPage } from "../work-page.js";
+import type { ZhihuTab } from "../zhihu-tab.js";
 
-export class QuestionPage {
+export class QuestionPage implements ZhihuQuestionPage {
+  readonly kind = "question";
   private readonly path: string;
   private readonly feedsPath: string;
   private document?: Response;
-  private readonly answers = new Map<AnswerSort, { list: AnswerList; prefetched: Response[] }>();
+  private readonly answers = new Map<AnswerSort, { list: AnswerListState; prefetched: Response[] }>();
 
-  constructor(private readonly work: WorkPage, readonly questionId: string) {
+  constructor(
+    private readonly tab: ZhihuTab,
+    readonly questionId: string,
+  ) {
     this.path = `/question/${questionId}`;
     this.feedsPath = `/api/v4/questions/${questionId}/feeds`;
   }
 
-  async open(timeout: number): Promise<this> {
-    this.document = await this.work.transition(this, () =>
-      visit(this.work.page, this.path, timeout, { waitForDocumentReload: true }));
+  async open(timeout: number, from?: ZhihuHomePage): Promise<this> {
+    this.document = await this.tab.navigate(this, page =>
+      visit(page, this.path, timeout, { waitForDocumentReload: true }), from);
     return this;
   }
 
-  async readDetail(timeout: number): Promise<QuestionDetail> {
-    this.work.assertCurrent(this);
-    if (!this.document) throw new ZhihuError("unexpected_response", "The question document was not opened");
-    return parseQuestionDetail(await initialState(this.document, timeout), this.questionId);
+  readDetail(timeout: number): Promise<QuestionDetail> {
+    return this.tab.run(this, async () => {
+      if (!this.document) throw new ZhihuError("unexpected_response", "The question document was not opened");
+      return parseQuestionDetail(await initialState(this.document, timeout), this.questionId);
+    });
   }
 
   async readAnswers(sort: AnswerSort, query: Required<PageQuery>, timeout: number): Promise<PageResult<AnswerSummary>> {
@@ -47,14 +53,14 @@ export class QuestionPage {
       }
     }
     const { list, prefetched } = entry;
-    const canContinue = this.work.isCurrent(this) && list.revision === this.work.revision;
-    return readPageList(list, query, canContinue, async () => {
+    const canContinue = this.tab.isCurrent(this) && list.revision === this.tab.revision;
+    return readPageList(list, query, canContinue, () => this.tab.run(this, async page => {
       try {
-        return list.append(await this.nextAnswers(sort, list, prefetched, timeout));
+        return list.append(await this.nextAnswers(page, sort, list, prefetched, timeout));
       } catch (error) {
         throw normalizePageTimeout(error);
       }
-    });
+    }));
   }
 
   completedAnswers(sort: AnswerSort) {
@@ -63,7 +69,6 @@ export class QuestionPage {
   }
 
   private async openAnswers(sort: AnswerSort, timeout: number) {
-    const page = this.work.page;
     const prefetched: Response[] = [];
     const capture = (response: Response) => {
       const url = new URL(response.url());
@@ -72,7 +77,7 @@ export class QuestionPage {
         prefetched.push(response);
       }
     };
-    const batch = await this.work.transition(this, async () => {
+    const batch = await this.tab.navigate(this, async page => {
       if (sort === "default") page.on("response", capture);
       try {
         const document = await visit(page, this.path, timeout);
@@ -86,7 +91,7 @@ export class QuestionPage {
         if (sort === "default") page.off("response", capture);
       }
     });
-    const list = new AnswerList(this.work.revision);
+    const list = new AnswerListState(this.tab.revision);
     list.append(batch);
     const entry = { list, prefetched };
     this.answers.set(sort, entry);
@@ -112,11 +117,10 @@ export class QuestionPage {
     return { items, end: listing.isDrained === true, nextUrl: text(listing.next) };
   }
 
-  private async nextAnswers(sort: AnswerSort, list: AnswerList, prefetched: Response[], timeout: number) {
+  private async nextAnswers(page: Page, sort: AnswerSort, list: AnswerListState, prefetched: Response[], timeout: number) {
     const buffered = prefetched.shift();
     if (buffered) return this.answerBatch(buffered, timeout);
-    if (sort === "default" && list.nextUrl) return this.fetchNextAnswers(list.nextUrl, timeout);
-    const page = this.work.page;
+    if (sort === "default" && list.nextUrl) return this.fetchNextAnswers(page, list.nextUrl, timeout);
     const response = await afterResponse(page, this.feedsPath,
       params => (params.get("order") === "updated") === (sort === "updated") &&
         !list.offsets.has(params.get("offset") ?? ""),
@@ -138,12 +142,11 @@ export class QuestionPage {
     });
   }
 
-  private async fetchNextAnswers(nextUrl: string, timeout: number): Promise<AnswerBatch> {
+  private async fetchNextAnswers(page: Page, nextUrl: string, timeout: number): Promise<AnswerBatch> {
     const next = new URL(nextUrl, zhihuOrigin);
     if (next.origin !== zhihuOrigin || next.pathname !== this.feedsPath) {
       throw new ZhihuError("unexpected_response", "The next answer batch did not match the target question");
     }
-    const page = this.work.page;
     await checkPage(page);
     const response = await page.evaluate(async ({ url, timeoutMs }) => {
       try {
@@ -180,8 +183,8 @@ type AnswerBatch = {
   nextUrl?: string;
 };
 
-class AnswerList {
-  readonly results = new Collection<AnswerSummary>(item => item.answerId);
+class AnswerListState {
+  readonly results = new PaginatedResults<AnswerSummary>(item => item.answerId);
   readonly offsets = new Set<string>();
   nextUrl?: string;
   stop?: PageStopReason;

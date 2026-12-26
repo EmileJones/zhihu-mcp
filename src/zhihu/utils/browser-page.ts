@@ -1,6 +1,6 @@
-import { errors, type Page, type Response } from "playwright";
+import { errors, type Cookie, type Frame, type Page, type Response } from "playwright";
 import { ZhihuError } from "../error/index.js";
-import { zhihuOrigin } from "../constant/site.js";
+import { sessionCookieName, zhihuOrigin } from "../constant/site.js";
 
 export function checkStatus(status: number): void {
   if (status === 401) throw new ZhihuError("login_required", "Zhihu returned HTTP 401");
@@ -9,6 +9,10 @@ export function checkStatus(status: number): void {
   if (status < 200 || status >= 300) {
     throw new ZhihuError("unexpected_response", `Zhihu returned HTTP ${status}`);
   }
+}
+
+export function hasSessionCookie(cookies: readonly Cookie[]): boolean {
+  return cookies.some(cookie => cookie.name === sessionCookieName && cookie.value !== "");
 }
 
 export async function checkPage(page: Page, expectedOrigin = zhihuOrigin): Promise<void> {
@@ -37,6 +41,7 @@ export async function visit(
   let observedDocument: Response | undefined;
   let targetWasForbidden = false;
   let reloadedDocument: Response | undefined;
+  let reloadCommitted = false;
   const isMainDocument = (candidate: Response) =>
     candidate.request().isNavigationRequest() && candidate.frame() === page.mainFrame();
   const isReloadedDocument = (candidate: Response) =>
@@ -49,7 +54,11 @@ export async function visit(
       if (targetWasForbidden && candidate.status() === 200) reloadedDocument = candidate;
     }
   };
+  const observeNavigation = (frame: Frame) => {
+    if (reloadedDocument && frame === page.mainFrame() && frame.url() === target) reloadCommitted = true;
+  };
   page.on("response", observe);
+  if (waitForDocumentReload) page.on("framenavigated", observeNavigation);
   try {
     response = await page.goto(target, {
       waitUntil: "domcontentloaded",
@@ -59,10 +68,19 @@ export async function visit(
     checkStatus(response.status());
   } catch (error) {
     if (targetWasForbidden) {
-      if (reloadedDocument) return reloadedDocument;
-      if (new URL(page.url()).origin === origin) await checkPage(page, origin);
+      if (!reloadedDocument && new URL(page.url()).origin === origin) await checkPage(page, origin);
+      const deadline = performance.now() + timeout;
       try {
-        return await page.waitForResponse(isReloadedDocument, { timeout });
+        const document = reloadedDocument ?? await page.waitForResponse(isReloadedDocument, { timeout });
+        // The response can arrive before the reload commits and advances the tab's revision.
+        if (!reloadCommitted) {
+          await page.waitForEvent("framenavigated", {
+            predicate: frame => frame === page.mainFrame() && frame.url() === target,
+            timeout: Math.max(1, deadline - performance.now()),
+          });
+        }
+        await checkPage(page, origin);
+        return document;
       } catch (waitError) {
         if (!(waitError instanceof errors.TimeoutError)) throw waitError;
         if (new URL(page.url()).origin === origin) await checkPage(page, origin);
@@ -74,6 +92,7 @@ export async function visit(
     throw error;
   } finally {
     page.off("response", observe);
+    if (waitForDocumentReload) page.off("framenavigated", observeNavigation);
   }
   await checkPage(page, origin);
   return response;

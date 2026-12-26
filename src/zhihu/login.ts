@@ -5,7 +5,7 @@ import { toBuffer } from "qrcode";
 import { BrowserSession } from "./browser/index.js";
 import type { LoginOptions, QrLoginOptions } from "./entity/login.js";
 import { ZhihuError } from "./error/index.js";
-import { withZhihuPage } from "./work-page.js";
+import { withZhihuTab, type ZhihuTabBinding } from "./zhihu-tab.js";
 
 const jsQR: typeof import("jsqr").default = createRequire(import.meta.url)("jsqr");
 const navigationTimeoutMs = 20_000;
@@ -26,8 +26,8 @@ export async function runZhihuLogin(...[options, mode]: LoginRequest): Promise<v
   try {
     signal.throwIfAborted();
     const pageId = await session.createPage(() => cancelled.abort(pageClosed));
-    const status = await withZhihuPage(session, pageId, undefined, work => work.signIn().open(navigationTimeoutMs))
-      .catch(() => undefined);
+    const binding: ZhihuTabBinding = {};
+    const status = await withZhihuTab(session, pageId, undefined, tab => tab.signIn().open(navigationTimeoutMs), binding);
     signal.throwIfAborted();
     if (status === undefined || status >= 400) options.onNavigationIssue?.(status);
 
@@ -36,7 +36,7 @@ export async function runZhihuLogin(...[options, mode]: LoginRequest): Promise<v
         `登录超时：${options.timeoutMs / 1_000} 秒内未完成知乎登录，未保存新的登录状态。`));
     }, options.timeoutMs);
     const publishQr = mode === "qr" ? createQrPublisher(options.onQrCode) : undefined;
-    await waitForLogin(session, pageId, signal, publishQr);
+    await waitForLogin(session, pageId, binding, signal, publishQr);
     signal.throwIfAborted();
     clearTimeout(timer);
     signal.removeEventListener("abort", closeOnAbort);
@@ -52,16 +52,16 @@ export async function runZhihuLogin(...[options, mode]: LoginRequest): Promise<v
 }
 
 async function waitForLogin(
-  session: BrowserSession, pageId: string, signal: AbortSignal,
+  session: BrowserSession, pageId: string, binding: ZhihuTabBinding, signal: AbortSignal,
   publishQr: ((image: Buffer | undefined) => Promise<void>) | undefined,
 ): Promise<void> {
   for (;;) {
     signal.throwIfAborted();
-    const state = await withZhihuPage(session, pageId, undefined, async work => {
-      const signIn = work.signIn();
+    const state = await withZhihuTab(session, pageId, undefined, async tab => {
+      const signIn = tab.signIn();
       if (await signIn.isLoggedIn()) return { loggedIn: true };
       return { loggedIn: false, image: publishQr ? await signIn.captureQrCode() : undefined };
-    });
+    }, binding);
     signal.throwIfAborted();
     if (state.loggedIn) return;
     if (publishQr) await publishQr(state.image);

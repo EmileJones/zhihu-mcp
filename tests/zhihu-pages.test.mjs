@@ -4,7 +4,8 @@ import { setTimeout as delay } from "node:timers/promises";
 import { ZhihuError } from "../dist/zhihu/error/index.js";
 import { loadConfig } from "../dist/config.js";
 import { ZhihuClient } from "../dist/zhihu/index.js";
-import { PageCache } from "../dist/zhihu/page-cache.js";
+import { BrowserTabPool } from "../dist/zhihu/browser-tab-pool.js";
+import { ZhihuTab } from "../dist/zhihu/zhihu-tab.js";
 
 function fakeBrowser({ beforeCreate, beforeVisit } = {}) {
   const pages = new Map();
@@ -27,6 +28,7 @@ function fakeBrowser({ beforeCreate, beforeVisit } = {}) {
     async withPage(id, task) {
       assert.ok(pages.has(id));
       return task({
+        isClosed: () => false,
         on() {},
         off() {},
         async goto() {
@@ -44,6 +46,34 @@ function fakeBrowser({ beforeCreate, beforeVisit } = {}) {
     },
   };
 }
+
+test("a tab rejects callbacks from replaced pages and actions interrupted by navigation", async () => {
+  const page = { isClosed: () => false };
+  const state = { revision: 0 };
+  const tab = new ZhihuTab(page, state);
+  const home = tab.home();
+  const answer = tab.answer({ questionId: "123", answerId: "456" });
+  await tab.navigate(home, async () => state.revision++);
+
+  const commit = Promise.withResolvers();
+  const navigation = tab.navigate(answer, async nativePage => {
+    assert.equal(nativePage, page);
+    await commit.promise;
+    state.revision++;
+  }, home);
+  const staleRead = assert.rejects(tab.run(home, async () => assert.fail("stale callback ran")), {
+    code: "browser_unavailable",
+  });
+  commit.resolve();
+  await navigation;
+  await staleRead;
+  await assert.rejects(tab.navigate(home, async () => assert.fail("stale navigation ran"), home), {
+    code: "browser_unavailable",
+  });
+  await assert.rejects(tab.run(answer, async () => state.revision++), { code: "browser_unavailable" });
+  await tab.navigate(home, async () => state.revision++);
+  assert.equal(await tab.run(home, async nativePage => nativePage === page), true);
+});
 
 test("the client reuses cached pages and evicts the least recently used idle page", async () => {
   const browser = fakeBrowser();
@@ -140,7 +170,7 @@ test("closing the client rejects requests still waiting for a page", async () =>
 
 test("expired page capacity requests are removed before the current lease is released", async () => {
   const browser = fakeBrowser();
-  const cache = new PageCache(browser, loadConfig({ ZHIHU_MAX_PAGES: "1" }).pageCache);
+  const cache = new BrowserTabPool(browser, loadConfig({ ZHIHU_MAX_PAGES: "1" }).pageCache);
   try {
     const active = await cache.acquire("active", true);
     assert.equal(await active.id, "1");

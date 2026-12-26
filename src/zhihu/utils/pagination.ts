@@ -1,7 +1,7 @@
 import { pageStopReason, type PageQuery, type PageResult, type PageStopReason } from "../entity/pagination.js";
 import { ZhihuError } from "../error/index.js";
 
-export class Collection<Item> {
+export class PaginatedResults<Item> {
   private readonly items: Item[] = [];
   private readonly positions = new Map<string, number>();
   end = false;
@@ -42,7 +42,7 @@ export class Collection<Item> {
 }
 
 export async function fillPage<Item>(
-  collection: Collection<Item>,
+  collection: PaginatedResults<Item>,
   query: Required<PageQuery>,
   load: () => Promise<number>,
   stopFor: (error: unknown) => PageStopReason,
@@ -69,7 +69,7 @@ export function emptyPage<Item>(query: Required<PageQuery>, stopReason: PageStop
 }
 
 export function readCached<Item>(
-  results: Collection<Item>, query: Required<PageQuery>, stop?: PageStopReason,
+  results: PaginatedResults<Item>, query: Required<PageQuery>, stop?: PageStopReason,
 ): PageResult<Item> {
   if (results.end || results.count >= query.offset + query.limit) return results.read(query);
   if (query.offset > results.count) return results.read(query, "offset_not_loaded");
@@ -81,7 +81,7 @@ function isAccessStop(reason: PageStopReason): boolean {
 }
 
 export async function readPageList<Item>(
-  entry: { results: Collection<Item>; stop?: PageStopReason },
+  entry: { results: PaginatedResults<Item>; stop?: PageStopReason },
   query: Required<PageQuery>, canContinue: boolean, load: () => Promise<number>,
 ): Promise<PageResult<Item>> {
   if (!canContinue || entry.stop) return readCached(entry.results, query, entry.stop);

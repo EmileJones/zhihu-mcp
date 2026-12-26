@@ -2,8 +2,8 @@ import { readFile } from "node:fs/promises";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { checkStatus } from "../dist/zhihu/utils/browser-page.js";
-import { CommentPanel } from "../dist/zhihu/comment-panel.js";
-import { Collection, fillPage, pageStop } from "../dist/zhihu/utils/pagination.js";
+import { CommentPanelState } from "../dist/zhihu/comment-panel-state.js";
+import { PaginatedResults, fillPage, pageStop } from "../dist/zhihu/utils/pagination.js";
 import { htmlToText, parseJson, parseRichText } from "../dist/zhihu/utils/parse.js";
 
 test("parsing preserves unsafe integer IDs and text layout", async () => {
@@ -32,7 +32,7 @@ test("image numbering skips noscript fallbacks and restarts for each conversion"
 });
 
 test("cached ranges are sliced after deduplication and never jump to a deep offset", async () => {
-  const collection = new Collection(item => item.id);
+  const collection = new PaginatedResults(item => item.id);
   collection.append(Array.from({ length: 26 }, (_, index) => ({ id: String(index + 1) })));
   let loads = 0;
   const load = async () => {
@@ -50,7 +50,7 @@ test("cached ranges are sliced after deduplication and never jump to a deep offs
 
 test("one request fills its range across four batches and caches the overfetch", async () => {
   const answers = Array.from({ length: 30 }, (_, index) => ({ id: String(index + 1) }));
-  const collection = new Collection(item => item.id);
+  const collection = new PaginatedResults(item => item.id);
   collection.append(answers.slice(0, 5));
   const batches = [answers.slice(5, 10), answers.slice(10, 15), answers.slice(15, 19), answers.slice(19)];
   const load = async () => collection.append(batches.shift() ?? assert.fail("Unexpected extra batch"));
@@ -62,7 +62,7 @@ test("one request fills its range across four batches and caches the overfetch",
 });
 
 test("403 returns the cached part and stops further requests in the call", async () => {
-  const collection = new Collection(item => item.id);
+  const collection = new PaginatedResults(item => item.id);
   collection.append([{ id: "1" }, { id: "2" }]);
   let loads = 0;
   const result = await fillPage(collection, { offset: 1, limit: 10 }, async () => {
@@ -75,7 +75,7 @@ test("403 returns the cached part and stops further requests in the call", async
 });
 
 test("comment results stay readable across panel transitions while only the active root list can advance", async () => {
-  const panel = new CommentPanel();
+  const panel = new CommentPanelState();
   const first = { offset: 0, limit: 1 };
   const next = { offset: 1, limit: 1 };
   const wide = { offset: 0, limit: 2 };

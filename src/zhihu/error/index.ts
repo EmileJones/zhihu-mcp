@@ -3,7 +3,9 @@ import { AppError } from "../../error/index.js";
 export type AccessCode =
   | "login_required" | "verification_required" | "access_restricted" | "rate_limited";
 
-export class HomePageTimeout extends Error {}
+export class HomePageTimeoutError extends Error {
+  override readonly name = "HomePageTimeoutError";
+}
 
 type ZhihuErrorCode = AccessCode | "browser_unavailable" | "unexpected_response" | "stalled" | "request_timeout"
   | "login_cancelled" | "qr_unavailable";

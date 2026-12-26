@@ -260,9 +260,9 @@ src/
     ├── image.ts                 # 下载并校验知乎 CDN 图片
     ├── login.ts                 # 等待登录、发布二维码、保存登录快照
     ├── login-diagnostics.ts     # 检查首页账号菜单和首条推荐内容
-    ├── work-page.ts             # 在同一个标签页内切换页面对象
-    ├── page-cache.ts            # 管理工作页容量、租用和过期
-    ├── comment-panel.ts         # 保存评论排序、续读及楼中楼状态
+    ├── zhihu-tab.ts             # 用回调执行操作并切换当前页面对象
+    ├── browser-tab-pool.ts      # 分配、复用和回收标签页
+    ├── comment-panel-state.ts   # 保存评论排序、续读及楼中楼状态
     ├── browser/                 # Chromium 启动、标签页调度和快照读写
     ├── constant/                # 站点域名、路径、选择器和图片限制
     ├── entity/                  # 调用接口、请求和结果的类型及 schema
@@ -279,4 +279,8 @@ src/
 
 应用和 MCP 适配通过 [知乎包入口](src/zhihu/index.ts) 调用 `ZhihuClient`。二维码登录通过回调提供 PNG 数据，终端输出和临时图片文件由应用层处理。
 
-首页发起搜索时，`HomePage` 把当前标签页交给 `SearchPage`。登录检查复用 `HomePage` 打开首条推荐，并将标签页交给 `AnswerPage` 或 `ArticlePage`。MCP 按 ID 读取回答时也使用同一个 `AnswerPage` 类。`QuestionPage` 管理问题详情和回答列表，`AnswerPage` 通过 `CommentPanel` 管理评论面板和楼中楼的分页状态。
+首页发起搜索时，`HomePage` 把当前标签页交给 `SearchPage`。登录检查复用 `HomePage` 打开首条推荐，并将标签页交给 `AnswerPage` 或 `ArticlePage`。MCP 按 ID 读取回答时也使用同一个 `AnswerPage` 类。`QuestionPage` 管理问题详情和回答列表，`AnswerPage` 通过 `CommentPanelState` 管理评论面板和楼中楼的分页状态。
+
+六个页面的业务接口集中在 [知乎页面契约](src/zhihu/entity/page.ts)。`ZhihuPage` 定义页面标识和打开方法，各页面接口列出自己的业务方法、参数和结果。页面对象通过 `ZhihuTab.run()` 在当前页面上操作，通过 `ZhihuTab.navigate()` 打开或切换页面。标签页在回调前后检查页面状态，原生 Playwright `Page` 只在回调中提供。登录探测允许同一登录流程跨文档跳转。
+
+`BrowserSession` 管 Chromium 会话，`BrowserTabPool` 管标签页的容量和租用，`CompletedListCache` 保存已经读完的查询结果。已部署的 `pageCache` 配置及环境变量继续适用。
