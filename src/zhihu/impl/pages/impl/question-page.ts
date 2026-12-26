@@ -12,7 +12,7 @@ import { PaginatedResults, emptyPage, readPageList } from "../../utils/paginatio
 import { parseAnswerMetadata } from "../../utils/parse-answer-metadata.js";
 import { count, id, parseJson, parseRichText, record, rows, text, type RecordData } from "../../utils/parse.js";
 import { questionUrl } from "../../utils/urls.js";
-import type { ZhihuTab } from "../zhihu-tab.js";
+import type { PageTab } from "../zhihu-tab.js";
 
 export class QuestionPage implements ZhihuQuestionPage {
   readonly kind = "question";
@@ -22,7 +22,7 @@ export class QuestionPage implements ZhihuQuestionPage {
   private readonly answers = new Map<AnswerSort, { list: AnswerListState; prefetched: Response[] }>();
 
   constructor(
-    private readonly tab: ZhihuTab,
+    private readonly tab: PageTab,
     readonly questionId: string,
   ) {
     this.path = `/question/${questionId}`;

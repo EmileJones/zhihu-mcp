@@ -5,7 +5,7 @@ import { ZhihuError } from "../dist/zhihu/error/index.js";
 import { loadConfig } from "../dist/config.js";
 import { PlaywrightZhihuClient } from "../dist/zhihu/impl/playwright-zhihu-client.js";
 import { DefaultBrowserTabPool } from "../dist/zhihu/impl/tab-pool/impl/default-browser-tab-pool.js";
-import { ZhihuTab } from "../dist/zhihu/impl/pages/zhihu-tab.js";
+import { PlaywrightZhihuTab } from "../dist/zhihu/impl/pages/impl/playwright-zhihu-tab.js";
 
 function fakeBrowser({ beforeCreate, beforeVisit } = {}) {
   const pages = new Map();
@@ -50,7 +50,7 @@ function fakeBrowser({ beforeCreate, beforeVisit } = {}) {
 test("a tab rejects callbacks from replaced pages and actions interrupted by navigation", async () => {
   const page = { isClosed: () => false };
   const state = { revision: 0 };
-  const tab = new ZhihuTab({
+  const tab = new PlaywrightZhihuTab({
     async createPage() { return "1"; },
     async withPage(_id, task) { return task(page, state); },
     async closePage() {},
@@ -110,7 +110,7 @@ test("a browser-initiated close updates the tab and frees its pool slot", async 
 test("closing a tab during creation waits for the browser page and closes it once", async () => {
   const creation = Promise.withResolvers();
   const closed = [];
-  const tab = new ZhihuTab({
+  const tab = new PlaywrightZhihuTab({
     createPage: () => creation.promise,
     async closePage(id) { closed.push(id); },
   });

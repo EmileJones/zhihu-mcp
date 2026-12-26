@@ -10,7 +10,7 @@ import { PaginatedResults, readPageList } from "../../utils/pagination.js";
 import { id, parseRichText, record, text } from "../../utils/parse.js";
 import { questionUrl } from "../../utils/urls.js";
 import { listPayload, normalizePageTimeout } from "../../utils/browser-response.js";
-import type { ZhihuTab } from "../zhihu-tab.js";
+import type { PageTab } from "../zhihu-tab.js";
 
 export class SearchPage implements ZhihuSearchPage {
   readonly kind = "search";
@@ -19,7 +19,7 @@ export class SearchPage implements ZhihuSearchPage {
   private searchUrl?: string;
   private readonly offsets = new Set<string>();
 
-  constructor(private readonly tab: ZhihuTab, private readonly from: ZhihuHomePage, readonly keyword: string) {}
+  constructor(private readonly tab: PageTab, private readonly from: ZhihuHomePage, readonly keyword: string) {}
 
   open(timeout: number): Promise<this> {
     return this.tab.navigate(this, async page => {

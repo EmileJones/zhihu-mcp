@@ -5,7 +5,8 @@ import { toBuffer } from "qrcode";
 import { BrowserSession } from "./browser/index.js";
 import type { LoginOptions, QrLoginOptions } from "../entity/login.js";
 import { ZhihuError } from "../error/index.js";
-import { ZhihuTab } from "./pages/zhihu-tab.js";
+import type { ZhihuTab } from "./pages/zhihu-tab.js";
+import { PlaywrightZhihuTab } from "./pages/impl/playwright-zhihu-tab.js";
 
 const jsQR: typeof import("jsqr").default = createRequire(import.meta.url)("jsqr");
 const navigationTimeoutMs = 20_000;
@@ -20,7 +21,7 @@ export async function runZhihuLogin(...[options, mode]: LoginRequest): Promise<v
   const signal = options.signal ? AbortSignal.any([options.signal, cancelled.signal]) : cancelled.signal;
   signal.throwIfAborted();
   const session = await BrowserSession.launch(undefined, mode === "browser");
-  const tab = new ZhihuTab(session, undefined, () => cancelled.abort(pageClosed));
+  const tab = new PlaywrightZhihuTab(session, undefined, () => cancelled.abort(pageClosed));
   const closeOnAbort = () => { void session.close().catch(() => undefined); };
   let timer: ReturnType<typeof setTimeout> | undefined;
   signal.addEventListener("abort", closeOnAbort, { once: true });

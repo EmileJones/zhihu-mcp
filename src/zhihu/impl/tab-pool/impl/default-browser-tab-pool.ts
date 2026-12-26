@@ -1,6 +1,7 @@
 import { checkDeadline, remainingTime, requestTimeout, type PageSession } from "../../browser/index.js";
 import type { BrowserTabPool } from "../browser-tab-pool.js";
-import { ZhihuTab } from "../../pages/zhihu-tab.js";
+import type { ZhihuTab } from "../../pages/zhihu-tab.js";
+import { PlaywrightZhihuTab } from "../../pages/impl/playwright-zhihu-tab.js";
 import type { ZhihuClientOptions } from "../../../entity/client-options.js";
 import { ZhihuError } from "../../../error/index.js";
 
@@ -107,7 +108,7 @@ export class DefaultBrowserTabPool implements BrowserTabPool {
   }
 
   private createSlot(key: TabKey): Slot {
-    const tab = new ZhihuTab(this.browser, { blockMedia: true }, () => this.forget(slot));
+    const tab = new PlaywrightZhihuTab(this.browser, { blockMedia: true }, () => this.forget(slot));
     const slot: Slot = { key, tab, leased: false };
     this.slots.set(key, slot);
     return slot;

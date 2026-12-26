@@ -5,13 +5,13 @@ import { ZhihuError } from "../../../error/index.js";
 import { visit } from "../../utils/browser-page.js";
 import { initialState } from "../../utils/browser-response.js";
 import { id, record, text } from "../../utils/parse.js";
-import type { ZhihuTab } from "../zhihu-tab.js";
+import type { PageTab } from "../zhihu-tab.js";
 
 export class ArticlePage implements ZhihuArticlePage {
   readonly kind = "article";
   private document?: Response;
 
-  constructor(private readonly tab: ZhihuTab, readonly articleId: string) {}
+  constructor(private readonly tab: PageTab, readonly articleId: string) {}
 
   async open(timeout: number, from?: ZhihuHomePage): Promise<this> {
     this.document = await this.tab.navigate(this, page => visit(page, `/p/${this.articleId}`, timeout, {

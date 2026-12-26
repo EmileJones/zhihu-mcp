@@ -4,12 +4,12 @@ import { zhihuOrigin } from "../../constant/site.js";
 import type { ZhihuSignInPage } from "../page.js";
 import { ZhihuError } from "../../../error/index.js";
 import { checkPage, hasSessionCookie } from "../../utils/browser-page.js";
-import type { ZhihuTab } from "../zhihu-tab.js";
+import type { PageTab } from "../zhihu-tab.js";
 
 export class SignInPage implements ZhihuSignInPage {
   readonly kind = "sign-in";
 
-  constructor(private readonly tab: ZhihuTab) {}
+  constructor(private readonly tab: PageTab) {}
 
   open(timeout: number): Promise<number | undefined> {
     return this.tab.navigate(this, async page => {

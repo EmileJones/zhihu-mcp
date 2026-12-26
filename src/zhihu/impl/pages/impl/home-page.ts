@@ -5,7 +5,7 @@ import type { ZhihuAnswerPage, ZhihuArticlePage, ZhihuHomePage, ZhihuQuestionPag
 import { HomePageTimeoutError, ZhihuError } from "../../../error/index.js";
 import { checkPage, checkStatus, hasSessionCookie, visit } from "../../utils/browser-page.js";
 import { normalizePageTimeout } from "../../utils/browser-response.js";
-import type { ZhihuTab } from "../zhihu-tab.js";
+import type { PageTab } from "../zhihu-tab.js";
 
 import { AnswerPage } from "./answer-page.js";
 import { ArticlePage } from "./article-page.js";
@@ -15,7 +15,7 @@ import { SearchPage } from "./search-page.js";
 export class HomePage implements ZhihuHomePage {
   readonly kind = "home";
 
-  constructor(private readonly tab: ZhihuTab) {}
+  constructor(private readonly tab: PageTab) {}
 
   async hasSessionCookie(): Promise<boolean> {
     return hasSessionCookie(await this.tab.readCookies(zhihuOrigin));

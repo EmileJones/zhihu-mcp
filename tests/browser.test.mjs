@@ -17,7 +17,7 @@ import { loadConfig } from "../dist/config.js";
 import { createQrImageOutput, writeTerminalQrCode } from "../dist/app/qr-output.js";
 import { HomePage } from "../dist/zhihu/impl/pages/impl/home-page.js";
 import { AnswerPage } from "../dist/zhihu/impl/pages/impl/answer-page.js";
-import { ZhihuTab } from "../dist/zhihu/impl/pages/zhihu-tab.js";
+import { PlaywrightZhihuTab } from "../dist/zhihu/impl/pages/impl/playwright-zhihu-tab.js";
 import { createMcpServer, createZhihuTools } from "../dist/mcp/index.js";
 import { PlaywrightZhihuClient } from "../dist/zhihu/impl/playwright-zhihu-client.js";
 import { loginInBrowser, loginWithQrCode } from "../dist/zhihu/index.js";
@@ -596,7 +596,7 @@ test("home hands its work page to the same answer page used for direct reads", {
   timeout: 20_000,
 }, async () => {
   const session = await BrowserSession.launch(undefined, false);
-  const tab = new ZhihuTab(session);
+  const tab = new PlaywrightZhihuTab(session);
   const visited = [];
   try {
     const pageId = await tab.open();

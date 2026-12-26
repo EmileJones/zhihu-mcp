@@ -282,8 +282,9 @@ src/
         ├── constant/            # 站点域名、路径、选择器和图片限制
         ├── pages/
         │   ├── page.ts          # 六个页面的内部接口
-        │   ├── zhihu-tab.ts      # 创建页面对象、执行页面回调和切换
+        │   ├── zhihu-tab.ts      # 标签页业务接口与页面操作接口
         │   └── impl/
+        │       ├── playwright-zhihu-tab.ts # 标签页生命周期和浏览器操作
         │       ├── home-page.ts     # 首页、发起搜索、打开首页推荐
         │       ├── search-page.ts   # 搜索结果与续读
         │       ├── question-page.ts # 问题详情、回答排序与分页
@@ -298,7 +299,7 @@ src/
 
 首页发起搜索时，`HomePage` 把当前标签页交给 `SearchPage`。登录检查复用 `HomePage` 打开首条推荐，并将标签页交给 `AnswerPage` 或 `ArticlePage`。MCP 按 ID 读取回答时也使用同一个 `AnswerPage` 类。`QuestionPage` 管理问题详情和回答列表，`AnswerPage` 通过 `CommentPanelState` 管理评论面板和楼中楼的分页状态。
 
-六个页面的接口集中在 [pages/page.ts](src/zhihu/impl/pages/page.ts)，供 Playwright 客户端实现内部使用。查看具体页面的操作可以从 `pages/impl/` 下对应的页面类入手。`ZhihuPage` 定义页面标识和打开方法，各页面接口列出自己的业务方法、参数和结果。客户端通过 `ZhihuTab.getAnswer()` 等具名方法执行完整浏览器任务。页面对象通过 `ZhihuTab.run()` 在当前页面上操作，通过 `ZhihuTab.navigate()` 打开或切换页面。标签页在回调前后检查页面状态，原生 Playwright `Page` 只在回调中提供。登录探测允许同一登录流程跨文档跳转。
+六个页面的接口集中在 [pages/page.ts](src/zhihu/impl/pages/page.ts)，供 Playwright 客户端实现内部使用。查看具体页面的操作可以从 `pages/impl/` 下对应的页面类入手。`ZhihuPage` 定义页面标识和打开方法，各页面接口列出自己的业务方法、参数和结果。客户端通过 `ZhihuTab.getAnswer()` 等具名方法执行完整浏览器任务。页面对象通过 `PageTab.run()` 在当前页面上操作，通过 `PageTab.navigate()` 打开或切换页面。两组接口都由 `PlaywrightZhihuTab` 实现。标签页在回调前后检查页面状态，原生 Playwright `Page` 只在回调中提供。登录探测允许同一登录流程跨文档跳转。
 
 `BrowserSession` 管 Chromium 会话，`BrowserTabPool` 管在线标签页的容量、租用和空闲淘汰。客户端按 `key` 借用，按实例归还。池满时先关闭空闲旧页，再在同一会话打开新页。`ZhihuTab.open()` 和 `ZhihuTab.close()` 管理单个标签页的生命周期。
 

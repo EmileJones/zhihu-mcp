@@ -13,7 +13,8 @@ import { ZhihuError } from "../error/index.js";
 import { loginCheckFailure } from "./login-diagnostics.js";
 import { runZhihuLogin } from "./login.js";
 import type { CommentSnapshots } from "./pages/page.js";
-import { ZhihuTab } from "./pages/zhihu-tab.js";
+import type { ZhihuTab } from "./pages/zhihu-tab.js";
+import { PlaywrightZhihuTab } from "./pages/impl/playwright-zhihu-tab.js";
 import { MemoryZhihuResultCache, type ZhihuCacheEntries, type ZhihuResultCache } from "./result-cache/index.js";
 import { downloadImage } from "./utils/download-image.js";
 import { sliceList } from "./utils/pagination.js";
@@ -240,7 +241,7 @@ export async function openHomeForManualCheck({ storageStatePath, signal, onNavig
   const browser = await BrowserSession.launch(storageStatePath, true);
   const finished = Promise.withResolvers<void>();
   const stop = () => finished.resolve();
-  const tab = new ZhihuTab(browser, undefined, stop);
+  const tab = new PlaywrightZhihuTab(browser, undefined, stop);
   signal?.addEventListener("abort", stop, { once: true });
   try {
     if (signal?.aborted) return;
