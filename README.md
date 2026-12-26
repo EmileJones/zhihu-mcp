@@ -249,35 +249,39 @@ src/
 │   └── index.ts                 # 向调用方传递错误码的 AppError
 ├── mcp/
 │   ├── index.ts                 # MCP 包入口
-│   ├── server.ts                # MCP 服务器和工具注册
-│   ├── tool.ts                  # 通用参数校验和结果包装
-│   ├── zhihu-tools.ts           # 八个知乎工具的协议适配
-│   └── entity/
-│       └── tool.ts              # 工具定义及注册接口
+│   ├── tool.ts                  # 工具和工具提供者接口
+│   └── impl/
+│       ├── server.ts            # MCP 服务器和工具注册
+│       ├── tool.ts              # 通用参数校验和结果包装
+│       └── zhihu-tools.ts       # 八个知乎工具的协议适配
 └── zhihu/
     ├── index.ts                 # 知乎包入口
     ├── client.ts                # 知乎查询和客户端生命周期接口
     ├── page.ts                  # 六个页面的业务接口
-    ├── impl/
-    │   └── playwright-zhihu-client.ts # Playwright 客户端实现
-    ├── image.ts                 # 下载并校验知乎 CDN 图片
-    ├── login.ts                 # 等待登录、发布二维码、保存登录快照
-    ├── login-diagnostics.ts     # 检查首页账号菜单和首条推荐内容
-    ├── zhihu-tab.ts             # 用回调执行操作并切换当前页面对象
-    ├── browser-tab-pool.ts      # 分配、复用和回收标签页
-    ├── comment-panel-state.ts   # 保存评论排序、续读及楼中楼状态
-    ├── browser/                 # Chromium 启动、标签页调度和快照读写
-    ├── constant/                # 站点域名、路径、选择器和图片限制
-    ├── entity/                  # 客户端配置、请求和结果的类型及 schema
-    ├── error/                   # 知乎错误码和页面内部异常
-    ├── pages/
-    │   ├── home-page.ts         # 首页、发起搜索、打开首页推荐
-    │   ├── search-page.ts       # 搜索结果与续读
-    │   ├── question-page.ts     # 问题详情、回答排序与分页
-    │   ├── answer-page.ts       # 回答详情、评论和回复交互
-    │   ├── article-page.ts      # 专栏详情
-    │   └── sign-in-page.ts      # 登录页交互和二维码截图
-    └── utils/                  # 包内复用的浏览器、解析、分页和地址函数
+    ├── entity/                  # 客户端配置、请求、结果及 schema
+    ├── error/                   # 知乎业务错误
+    └── impl/
+        ├── playwright-zhihu-client.ts # Playwright 客户端实现
+        ├── image.ts             # 下载并校验知乎 CDN 图片
+        ├── login.ts             # 登录、发布二维码及保存快照
+        ├── login-diagnostics.ts # 检查账号菜单和首条推荐内容
+        ├── zhihu-tab.ts         # 执行页面回调、切换当前页面对象
+        ├── browser-tab-pool.ts  # 分配、复用和回收标签页
+        ├── comment-panel-state.ts # 管理评论排序、续读及楼中楼状态
+        ├── browser/
+        │   ├── index.ts         # 浏览器模块入口
+        │   ├── page-session.ts  # 浏览器会话接口
+        │   ├── entity/          # 标签页参数和文档版本
+        │   └── impl/            # Chromium 启动、会话、快照和超时工具
+        ├── constant/            # 站点域名、路径、选择器和图片限制
+        ├── pages/
+        │   ├── home-page.ts     # 首页、发起搜索、打开首页推荐
+        │   ├── search-page.ts   # 搜索结果与续读
+        │   ├── question-page.ts # 问题详情、回答排序与分页
+        │   ├── answer-page.ts   # 回答详情、评论和回复交互
+        │   ├── article-page.ts  # 专栏详情
+        │   └── sign-in-page.ts  # 登录页交互和二维码截图
+        └── utils/              # 实现共享的浏览器、解析、分页和地址函数
 ```
 
 应用和 MCP 适配通过 [知乎包入口](src/zhihu/index.ts) 使用知乎服务。`openZhihuClient()` 返回 `ZhihuClient` 接口，具体实现由知乎包创建。二维码登录通过回调提供 PNG 数据，终端输出和临时图片文件由应用层处理。

@@ -1,7 +1,7 @@
 import { BrowserError } from "./browser/index.js";
-import type { LoginStatusResult } from "./entity/login.js";
-import { HomePageTimeoutError, ZhihuError } from "./error/index.js";
-import type { ZhihuHomePage } from "./page.js";
+import type { LoginStatusResult } from "../entity/login.js";
+import { HomePageTimeoutError, ZhihuError } from "../error/index.js";
+import type { ZhihuHomePage } from "../page.js";
 
 const messages = {
   logged_in: "知乎首页显示账号菜单，且已读取第一条推荐帖的数据。",

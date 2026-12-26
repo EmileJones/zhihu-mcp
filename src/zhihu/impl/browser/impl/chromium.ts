@@ -13,7 +13,7 @@ function chromiumEnv(headed: boolean): NodeJS.ProcessEnv {
   if (process.platform !== "linux") return env;
   const multiarch = { x64: "x86_64-linux-gnu", arm64: "aarch64-linux-gnu" };
   if (process.arch === "x64" || process.arch === "arm64") {
-    const localLibs = fileURLToPath(new URL(`../../../.chromium-libs/usr/lib/${multiarch[process.arch]}/`, import.meta.url));
+    const localLibs = fileURLToPath(new URL(`../../../../../.chromium-libs/usr/lib/${multiarch[process.arch]}/`, import.meta.url));
     if (existsSync(localLibs)) {
       env.LD_LIBRARY_PATH = [localLibs, env.LD_LIBRARY_PATH].filter(Boolean).join(delimiter);
     }

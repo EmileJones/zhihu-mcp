@@ -1,5 +1,5 @@
 import { errors, type Response } from "playwright";
-import { ZhihuError } from "../error/index.js";
+import { ZhihuError } from "../../error/index.js";
 import { pageStop } from "./pagination.js";
 import { parseInitialState, parseListPayload } from "./parse.js";
 

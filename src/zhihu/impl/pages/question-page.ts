@@ -1,11 +1,11 @@
 import type { Page, Response } from "playwright";
 import { questionPage } from "../constant/pages.js";
 import { zhihuOrigin } from "../constant/site.js";
-import type { AnswerSort, AnswerSummary } from "../entity/answer.js";
-import type { ZhihuHomePage, ZhihuQuestionPage } from "../page.js";
-import type { PageQuery, PageResult, PageStopReason } from "../entity/pagination.js";
-import type { QuestionDetail } from "../entity/question.js";
-import { ZhihuError } from "../error/index.js";
+import type { AnswerSort, AnswerSummary } from "../../entity/answer.js";
+import type { ZhihuHomePage, ZhihuQuestionPage } from "../../page.js";
+import type { PageQuery, PageResult, PageStopReason } from "../../entity/pagination.js";
+import type { QuestionDetail } from "../../entity/question.js";
+import { ZhihuError } from "../../error/index.js";
 import { afterResponse, checkPage, checkStatus, scrollPage, visit } from "../utils/browser-page.js";
 import { initialState, listPayload, normalizePageTimeout, pageStopFromBrowser } from "../utils/browser-response.js";
 import { PaginatedResults, emptyPage, readPageList } from "../utils/pagination.js";

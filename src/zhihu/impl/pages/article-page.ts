@@ -1,7 +1,7 @@
 import type { Response } from "playwright";
 import { articleOrigin } from "../constant/site.js";
-import type { ZhihuArticlePage, ZhihuHomePage } from "../page.js";
-import { ZhihuError } from "../error/index.js";
+import type { ZhihuArticlePage, ZhihuHomePage } from "../../page.js";
+import { ZhihuError } from "../../error/index.js";
 import { visit } from "../utils/browser-page.js";
 import { initialState } from "../utils/browser-response.js";
 import { id, record, text } from "../utils/parse.js";

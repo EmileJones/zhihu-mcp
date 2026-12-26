@@ -1,8 +1,16 @@
-import type { PaginatedResults } from "./utils/pagination.js";
 import type { AnswerDetail, AnswerSort, AnswerSummary } from "./entity/answer.js";
-import type { CommentReply, CommentSort, CompletedComments, RootComment } from "./entity/comment.js";
+import type { CommentReply, CommentSort, RootComment } from "./entity/comment.js";
 import type { PageQuery, PageResult } from "./entity/pagination.js";
 import type { QuestionDetail, QuestionHit } from "./entity/question.js";
+
+export interface CompletedPageResults<Item> {
+  read(query: Required<PageQuery>): PageResult<Item>;
+}
+
+export interface CompletedComments {
+  comments: ReadonlyMap<CommentSort, CompletedPageResults<RootComment>>;
+  replies: ReadonlyMap<string, CompletedPageResults<CommentReply>>;
+}
 
 export interface ZhihuPage<Kind extends string = string, Opened = unknown> {
   readonly kind: Kind;
@@ -20,14 +28,14 @@ export interface ZhihuHomePage extends ZhihuPage<"home", ZhihuHomePage> {
 
 export interface ZhihuSearchPage extends ZhihuPage<"search", ZhihuSearchPage> {
   read(query: Required<PageQuery>, timeoutMs: number): Promise<PageResult<QuestionHit>>;
-  completedResults(): PaginatedResults<QuestionHit> | undefined;
+  completedResults(): CompletedPageResults<QuestionHit> | undefined;
 }
 
 export interface ZhihuQuestionPage extends ZhihuPage<"question", ZhihuQuestionPage> {
   open(timeoutMs: number, from?: ZhihuHomePage): Promise<ZhihuQuestionPage>;
   readDetail(timeoutMs: number): Promise<QuestionDetail>;
   readAnswers(sort: AnswerSort, query: Required<PageQuery>, timeoutMs: number): Promise<PageResult<AnswerSummary>>;
-  completedAnswers(sort: AnswerSort): PaginatedResults<AnswerSummary> | undefined;
+  completedAnswers(sort: AnswerSort): CompletedPageResults<AnswerSummary> | undefined;
 }
 
 export interface ZhihuAnswerPage extends ZhihuPage<"answer", ZhihuAnswerPage> {

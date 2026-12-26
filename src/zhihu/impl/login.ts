@@ -3,8 +3,8 @@ import { setTimeout as delay } from "node:timers/promises";
 import { PNG } from "pngjs";
 import { toBuffer } from "qrcode";
 import { BrowserSession } from "./browser/index.js";
-import type { LoginOptions, QrLoginOptions } from "./entity/login.js";
-import { ZhihuError } from "./error/index.js";
+import type { LoginOptions, QrLoginOptions } from "../entity/login.js";
+import { ZhihuError } from "../error/index.js";
 import { withZhihuTab, type ZhihuTabBinding } from "./zhihu-tab.js";
 
 const jsQR: typeof import("jsqr").default = createRequire(import.meta.url)("jsqr");

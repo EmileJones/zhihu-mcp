@@ -1,5 +1,6 @@
-import type { CommentReply, CommentSort, CompletedComments, RootComment } from "./entity/comment.js";
-import type { PageQuery, PageResult, PageStopReason } from "./entity/pagination.js";
+import type { CommentReply, CommentSort, RootComment } from "../entity/comment.js";
+import type { PageQuery, PageResult, PageStopReason } from "../entity/pagination.js";
+import type { CompletedComments } from "../page.js";
 import { PaginatedResults, emptyPage, pageStop, readCached, readPageList } from "./utils/pagination.js";
 
 type CommentActions = {

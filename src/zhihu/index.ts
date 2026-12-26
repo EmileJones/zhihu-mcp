@@ -3,7 +3,7 @@ export {
   loginInBrowser, loginWithQrCode, openHomeForManualCheck, openZhihuClient,
 } from "./impl/playwright-zhihu-client.js";
 export { ZhihuError } from "./error/index.js";
-export { loginCheckFailure } from "./login-diagnostics.js";
+export { loginCheckFailure } from "./impl/login-diagnostics.js";
 
 export {
   answerDetail, answerSummary, getAnswerInput, listAnswersInput,

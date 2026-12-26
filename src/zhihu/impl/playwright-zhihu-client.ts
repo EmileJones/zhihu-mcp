@@ -1,19 +1,19 @@
-import { beforeDeadline, BrowserError, BrowserSession, checkDeadline, type PageSession } from "../browser/index.js";
-import { BrowserTabPool } from "../browser-tab-pool.js";
+import { beforeDeadline, BrowserError, BrowserSession, checkDeadline, type PageSession } from "./browser/index.js";
+import { BrowserTabPool } from "./browser-tab-pool.js";
 import { getAnswerInput, listAnswersInput, type AnswerSummary, type GetAnswerInput, type ListAnswersInput } from "../entity/answer.js";
 import type { ZhihuClient } from "../client.js";
 import type { ZhihuClientOptions } from "../entity/client-options.js";
 import { listCommentsInput, listRepliesInput, type CommentReply, type ListCommentsInput, type ListRepliesInput, type RootComment } from "../entity/comment.js";
 import type { LoginOptions, LoginStatusResult, ManualHomeCheckOptions, QrLoginOptions } from "../entity/login.js";
-import type { ZhihuAnswerPage, ZhihuQuestionPage, ZhihuSearchPage } from "../page.js";
+import type { CompletedPageResults, ZhihuAnswerPage, ZhihuQuestionPage, ZhihuSearchPage } from "../page.js";
 import type { PageQuery, PageResult } from "../entity/pagination.js";
 import { searchQuestionsInput, zhihuId, type QuestionHit, type SearchQuestionsInput } from "../entity/question.js";
 import { ZhihuError } from "../error/index.js";
-import { downloadImage } from "../image.js";
-import { inspectLogin, loginCheckFailure } from "../login-diagnostics.js";
-import { runZhihuLogin } from "../login.js";
-import { emptyPage, pageStop, type PaginatedResults } from "../utils/pagination.js";
-import { withZhihuTab, type ZhihuTabBinding, type ZhihuTabPages } from "../zhihu-tab.js";
+import { downloadImage } from "./image.js";
+import { inspectLogin, loginCheckFailure } from "./login-diagnostics.js";
+import { runZhihuLogin } from "./login.js";
+import { emptyPage, pageStop } from "./utils/pagination.js";
+import { withZhihuTab, type ZhihuTabBinding, type ZhihuTabPages } from "./zhihu-tab.js";
 
 type TabKey = string | symbol;
 type TabQueryState = ZhihuTabBinding & {
@@ -25,7 +25,7 @@ type TabQueryState = ZhihuTabBinding & {
 type TabTask<Result> = (tab: ZhihuTabPages, data: TabQueryState, deadlineMs: number) => Promise<Result>;
 
 class CompletedListCache<Item> {
-  private readonly entries = new Map<string, { results: PaginatedResults<Item>; expiresAt: number }>();
+  private readonly entries = new Map<string, { results: CompletedPageResults<Item>; expiresAt: number }>();
 
   constructor(private readonly config: ZhihuClientOptions["pageCache"]) {}
 
@@ -38,7 +38,7 @@ class CompletedListCache<Item> {
     return entry.results.read(query);
   }
 
-  remember(key: string, results: PaginatedResults<Item>): void {
+  remember(key: string, results: CompletedPageResults<Item>): void {
     this.entries.delete(key);
     this.entries.set(key, { results, expiresAt: performance.now() + this.config.idleTtlMs });
     if (this.entries.size > this.config.maxPages) {

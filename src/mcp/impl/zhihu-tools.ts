@@ -1,5 +1,5 @@
 import type { z } from "zod";
-import { AppError } from "../error/index.js";
+import { AppError } from "../../error/index.js";
 import {
   answerDetail,
   answerSummary,
@@ -18,8 +18,8 @@ import {
   searchQuestionsInput,
   viewImageInput,
   type ZhihuQueryClient,
-} from "../zhihu/index.js";
-import type { McpProvider, McpTool, ToolDefinition } from "./entity/tool.js";
+} from "../../zhihu/index.js";
+import type { McpProvider, McpTool, ToolDefinition } from "../tool.js";
 import { defineTool } from "./tool.js";
 
 function defineZhihuTool<Input extends z.ZodObject, Output extends z.ZodObject>(

@@ -1,5 +1,5 @@
 import { imagePolicy } from "./constant/site.js";
-import { imageMimeType, type ImageDownload, type ImageErrorCode, type ImageMimeType } from "./entity/image.js";
+import { imageMimeType, type ImageDownload, type ImageErrorCode, type ImageMimeType } from "../entity/image.js";
 import { imageUrl } from "./utils/image-url.js";
 
 const failureMessages = {

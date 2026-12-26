@@ -1,10 +1,10 @@
 import type { Cookie, Page } from "playwright";
 import type { PageSession, PageState } from "./browser/index.js";
-import type { GetAnswerInput } from "./entity/answer.js";
+import type { GetAnswerInput } from "../entity/answer.js";
 import type {
   ZhihuAnswerPage, ZhihuArticlePage, ZhihuHomePage, ZhihuPage, ZhihuQuestionPage, ZhihuSearchPage, ZhihuSignInPage,
-} from "./page.js";
-import { ZhihuError } from "./error/index.js";
+} from "../page.js";
+import { ZhihuError } from "../error/index.js";
 import { AnswerPage } from "./pages/answer-page.js";
 import { ArticlePage } from "./pages/article-page.js";
 import { HomePage } from "./pages/home-page.js";

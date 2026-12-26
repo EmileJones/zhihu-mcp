@@ -1,5 +1,5 @@
 import { errors, type Cookie, type Frame, type Page, type Response } from "playwright";
-import { ZhihuError } from "../error/index.js";
+import { ZhihuError } from "../../error/index.js";
 import { sessionCookieName, zhihuOrigin } from "../constant/site.js";
 
 export function checkStatus(status: number): void {

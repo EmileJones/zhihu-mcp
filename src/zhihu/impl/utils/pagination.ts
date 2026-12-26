@@ -1,5 +1,5 @@
-import { pageStopReason, type PageQuery, type PageResult, type PageStopReason } from "../entity/pagination.js";
-import { ZhihuError } from "../error/index.js";
+import { pageStopReason, type PageQuery, type PageResult, type PageStopReason } from "../../entity/pagination.js";
+import { ZhihuError } from "../../error/index.js";
 
 export class PaginatedResults<Item> {
   private readonly items: Item[] = [];

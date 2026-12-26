@@ -1,4 +1,4 @@
-export type { McpProvider, McpTool, ToolDefinition } from "./entity/tool.js";
-export { createMcpServer } from "./server.js";
-export { defineTool } from "./tool.js";
-export { createZhihuTools } from "./zhihu-tools.js";
+export type { McpProvider, McpTool, ToolDefinition } from "./tool.js";
+export { createMcpServer } from "./impl/server.js";
+export { defineTool } from "./impl/tool.js";
+export { createZhihuTools } from "./impl/zhihu-tools.js";
