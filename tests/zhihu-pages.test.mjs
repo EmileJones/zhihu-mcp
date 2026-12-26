@@ -4,7 +4,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { ZhihuError } from "../dist/zhihu/error/index.js";
 import { loadConfig } from "../dist/config.js";
 import { PlaywrightZhihuClient } from "../dist/zhihu/impl/playwright-zhihu-client.js";
-import { BrowserTabPool } from "../dist/zhihu/impl/browser-tab-pool.js";
+import { DefaultBrowserTabPool } from "../dist/zhihu/impl/tab-pool/impl/default-browser-tab-pool.js";
 import { ZhihuTab } from "../dist/zhihu/impl/pages/zhihu-tab.js";
 
 function fakeBrowser({ beforeCreate, beforeVisit } = {}) {
@@ -59,8 +59,8 @@ test("a tab rejects callbacks from replaced pages and actions interrupted by nav
   await tab.open();
   assert.equal(tab.status, "open");
   await tab.execute(async () => {});
-  const home = tab.home();
-  const answer = tab.answer({ questionId: "123", answerId: "456" });
+  const home = { kind: "home" };
+  const answer = { kind: "answer" };
   await tab.navigate(home, async () => state.revision++);
 
   const commit = Promise.withResolvers();
@@ -93,14 +93,14 @@ test("a tab rejects callbacks from replaced pages and actions interrupted by nav
 
 test("a browser-initiated close updates the tab and frees its pool slot", async () => {
   const browser = fakeBrowser();
-  const pool = new BrowserTabPool(browser, loadConfig({ ZHIHU_MAX_PAGES: "1" }).pageCache);
+  const pool = new DefaultBrowserTabPool(browser, loadConfig({ ZHIHU_MAX_PAGES: "1" }).pageCache);
   try {
-    const first = await pool.acquire("first", true);
-    const id = await first.ready;
-    const next = pool.acquire("next", true);
+    const first = await pool.acquire("first", performance.now() + 1_000);
+    const id = await first.open();
+    const next = pool.acquire("next", performance.now() + 1_000);
     await browser.closePage(id);
-    assert.equal(first.tab.status, "closed");
-    assert.notEqual(await (await next).ready, id);
+    assert.equal(first.status, "closed");
+    assert.notEqual(await (await next).open(), id);
     assert.equal(browser.peak, 1);
   } finally {
     await pool.close();
@@ -139,8 +139,8 @@ test("the client reuses cached pages and evicts the least recently used idle pag
     assert.deepEqual(browser.closed, ["2"]);
     assert.equal(browser.peak, 2);
     const missing = await client.listAnswers({ questionId: "123", offset: 1 });
-    assert.equal(missing.page.stopReason, "offset_not_loaded");
-    assert.deepEqual(browser.visited, ["1", "2", "1", "3"]);
+    assert.equal(missing.page.stopReason, "stalled");
+    assert.deepEqual(browser.visited, ["1", "2", "1", "3", "4"]);
   } finally {
     await client.close();
   }
@@ -222,17 +222,17 @@ test("closing the client rejects requests still waiting for a page", async () =>
 
 test("expired page capacity requests are removed before the current lease is released", async () => {
   const browser = fakeBrowser();
-  const cache = new BrowserTabPool(browser, loadConfig({ ZHIHU_MAX_PAGES: "1" }).pageCache);
+  const cache = new DefaultBrowserTabPool(browser, loadConfig({ ZHIHU_MAX_PAGES: "1" }).pageCache);
   try {
-    const active = await cache.acquire("active", true);
-    assert.equal(await active.ready, "1");
-    const expired = cache.acquire("expired", true, 0.03);
-    const next = cache.acquire("next", true);
+    const active = await cache.acquire("active", performance.now() + 1_000);
+    assert.equal(await active.open(), "1");
+    const expired = cache.acquire("expired", performance.now() + 30);
+    const next = cache.acquire("next", performance.now() + 1_000);
     await assert.rejects(expired, { code: "request_timeout" });
     assert.deepEqual(browser.closed, []);
-    await cache.release("active", active, false);
-    assert.equal(active.tab.status, "closed");
-    assert.equal(await (await next).ready, "2");
+    await cache.release(active);
+    assert.equal(await (await next).open(), "2");
+    assert.equal(active.status, "closed");
   } finally {
     await cache.close();
   }

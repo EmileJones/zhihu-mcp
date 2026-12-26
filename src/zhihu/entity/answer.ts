@@ -1,12 +1,9 @@
 import { z } from "zod";
 import { imageReferences } from "./image.js";
 import { pageQueryShape } from "./pagination.js";
-import { questionRef, zhihuId } from "./question.js";
+import { answerRef, questionRef } from "./zhihu-id.js";
 
-export const answerRef = {
-  ...questionRef,
-  answerId: zhihuId.describe("指定回答的知乎 ID"),
-};
+export { answerRef } from "./zhihu-id.js";
 export const getAnswerInput = z.object(answerRef);
 export const listAnswersInput = z.object({
   ...questionRef,

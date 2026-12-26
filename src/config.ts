@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
+import type { ZhihuClientOptions } from "./zhihu/index.js";
 
 export interface AppConfig {
   readonly server: {
@@ -24,12 +25,14 @@ export interface AppConfig {
     readonly maxPages: number;
     readonly taskTimeoutSeconds: number;
   };
+  readonly resultCache?: ZhihuClientOptions["resultCache"];
 }
 
 const defaultProfileDir = fileURLToPath(new URL("../.zhihu-profile", import.meta.url));
 const defaultConfigPath = fileURLToPath(new URL("../config.json", import.meta.url));
 
 const maxPagesSchema = z.number().int().positive();
+const cacheSizeSchema = z.number().int().positive();
 const timerDurationSchema = z.number().int().positive().max(2_147_483_647);
 const taskTimeoutSecondsSchema = z.number().min(0.001).max(2_147_483.647);
 const portSchema = z.number().int().min(1).max(65535);
@@ -53,6 +56,10 @@ const fileConfigSchema = z.strictObject({
     maxPages: maxPagesSchema.optional(),
     idleTtlMs: timerDurationSchema.optional(),
     taskTimeoutSeconds: taskTimeoutSecondsSchema.optional(),
+  }).optional(),
+  resultCache: z.strictObject({
+    maxBytes: cacheSizeSchema.optional(),
+    ttlMs: timerDurationSchema.optional(),
   }).optional(),
 });
 
@@ -93,6 +100,16 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
   if (!taskTimeoutSecondsSchema.safeParse(taskTimeoutSeconds).success) {
     throw new Error("ZHIHU_BROWSER_TASK_TIMEOUT_SECONDS must be between 0.001 and 2147483.647 seconds");
   }
+  const cacheMaxBytes = env.ZHIHU_RESULT_CACHE_MAX_BYTES === undefined
+    ? file.resultCache?.maxBytes : Number(env.ZHIHU_RESULT_CACHE_MAX_BYTES);
+  if (cacheMaxBytes !== undefined && !cacheSizeSchema.safeParse(cacheMaxBytes).success) {
+    throw new Error("ZHIHU_RESULT_CACHE_MAX_BYTES must be a positive safe integer");
+  }
+  const cacheTtlMs = env.ZHIHU_RESULT_CACHE_TTL_MS === undefined
+    ? file.resultCache?.ttlMs : Number(env.ZHIHU_RESULT_CACHE_TTL_MS);
+  if (cacheTtlMs !== undefined && !timerDurationSchema.safeParse(cacheTtlMs).success) {
+    throw new Error("ZHIHU_RESULT_CACHE_TTL_MS must be a positive timer duration");
+  }
   const configuredProfile = file.browser?.profileDir;
   const profileDir = env.ZHIHU_PROFILE ? resolve(env.ZHIHU_PROFILE)
     : configuredProfile ? resolve(dirname(path), configuredProfile) : defaultProfileDir;
@@ -127,6 +144,12 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
     }),
     login: Object.freeze({ timeoutMs: loginTimeoutMs }),
     pageCache: Object.freeze({ idleTtlMs: pageIdleTtlMs, maxPages, taskTimeoutSeconds }),
+    ...(cacheMaxBytes === undefined && cacheTtlMs === undefined ? {} : {
+      resultCache: Object.freeze({
+        ...(cacheMaxBytes === undefined ? {} : { maxBytes: cacheMaxBytes }),
+        ...(cacheTtlMs === undefined ? {} : { ttlMs: cacheTtlMs }),
+      }),
+    }),
   });
 }
 

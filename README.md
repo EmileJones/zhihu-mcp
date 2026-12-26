@@ -76,12 +76,14 @@ npm start
 | `pageCache.maxPages` | `8` | 每个服务实例同时打开的页面上限，包含操作中和待续读的空闲页，须为正整数。达到上限时回收最久未使用的空闲页，所有页面都在使用时，需新开页的请求等待 | `ZHIHU_MAX_PAGES` |
 | `pageCache.idleTtlMs` | `120000`（2 分钟） | 待续读页面空闲多久后关闭，单位为毫秒，取值为 `1` 到 `2147483647` | `ZHIHU_PAGE_IDLE_TTL_MS` |
 | `pageCache.taskTimeoutSeconds` | `60` | 浏览器任务从提交给页面池开始的总时限，单位为秒，取值为 `0.001` 到 `2147483.647`。等待配额、创建页面、等待同一页面和执行共用这段时间 | `ZHIHU_BROWSER_TASK_TIMEOUT_SECONDS` |
+| `resultCache.maxBytes` | `33554432`（32 MiB） | 结果快照按 UTF-8 序列化大小计算的容量上限。容量不足时淘汰最久未使用的数据 | `ZHIHU_RESULT_CACHE_MAX_BYTES` |
+| `resultCache.ttlMs` | `600000`（10 分钟） | 结果快照自最后写入起的有效期，单位为毫秒 | `ZHIHU_RESULT_CACHE_TTL_MS` |
 
 配置优先级为 **环境变量 > JSON 文件 > 内置默认值**。JSON 中的相对快照路径以配置文件所在目录为基准。通过 `ZHIHU_CONFIG` 显式指定的文件需要存在。
 
 不同页面的浏览器操作可以并发。同一页面的操作依次执行，避免同一个列表上的滚动和翻页互相干扰。
 
-达到浏览器任务时限时，MCP 工具返回 `request_timeout`。排队超时的任务会从队列移除。执行中的任务超时后，服务会在后台关闭它使用的页面，确认关闭后释放页面配额。如果该页上的分页进度丢失，可以用 `offset: 0` 从第一页重新读取。直接命中结果缓存的调用无需进入页面队列。
+达到浏览器任务时限时，MCP 工具返回 `request_timeout`。排队超时的任务会从队列移除。执行中的任务超时后，服务会在后台关闭它使用的页面，确认关闭后释放页面配额。直接命中结果缓存的调用无需进入页面队列。缓存数据不足且原标签页已经关闭时，服务会在当前请求的剩余时限内尝试从头加载到请求区间。
 
 远程部署时，请使用 HTTPS 并启用 API Key。将密钥写入本地 `config.json` 的 `server.apiKey`，或在启动时通过 `ZHIHU_API_KEY` 注入。可以用 `openssl rand -hex 32` 生成密钥。启用后，MCP 客户端的每个 HTTP 请求都需携带 `Authorization: Bearer <API_KEY>`，其中 `<API_KEY>` 替换为实际密钥。密钥缺失或不匹配时返回 HTTP `401`。该配置仅作用于 HTTP。
 
@@ -201,7 +203,7 @@ HTTP 入口适用于服务端客户端调用，带 `Origin` 的浏览器请求�
 | `zhihu_get_answer` | `questionId`、`answerId` | 回答正文 `contentText` 及其完整性状态 `contentComplete` |
 | `zhihu_list_comments` | `questionId`、`answerId` | 主评论及随附回复 `inlineReplies`，`sort` 可选 `score` 或 `ts`，默认 `score` |
 | `zhihu_list_comment_replies` | `questionId`、`answerId`、`rootCommentId` | 指定主评论下的回复列表，`replyToCommentId` 表示被回复的评论 |
-| `zhihu_view_image` | `url` | 查看一张知乎图片，成功时返回一个 MCP 图片块 |
+| `zhihu_view_image` | `url`，或 `questionId`、`answerId`、`index` | 查看一张知乎图片。按编号查看时使用已缓存的回答正文。成功时返回一个 MCP 图片块 |
 | `zhihu_check_login` | 无 | 检查首页账号菜单和第一条推荐帖是否可读，返回 `status` 和 `message` |
 
 搜索命中的回答可以直接用 `zhihu_get_answer` 读取。要按问题页的默认排序选回答，先调用 `zhihu_list_answers`。读取楼中楼时，把 `zhihu_list_comments` 返回的主评论 `commentId` 作为 `rootCommentId`。
@@ -222,7 +224,7 @@ HTTP 入口适用于服务端客户端调用，带 `Origin` 的浏览器请求�
 }
 ```
 
-列表结果由 `items` 和 `page` 组成。`page` 包含 `offset`、`limit` 和 `hasMore`。`hasMore` 为 `true` 表示缓存中已有后续条目，`false` 表示已确认读到末尾，`null` 表示尚无法确认。服务会在一次调用里逐批补齐请求区间，并保留整批去重结果。已读完的列表可在结果缓存有效期内继续分页读取。遇到访问限制或加载停滞时，可能返回部分结果；较长的评论回复串也可能只返回首批可读取的回复。
+列表结果由 `items` 和 `page` 组成。`page` 包含 `offset`、`limit` 和 `hasMore`。`hasMore` 为 `true` 表示缓存中已有后续条目，`false` 表示已确认读到末尾，`null` 表示尚无法确认。服务会在一次调用里逐批补齐请求区间，并保留整批去重结果。结果缓存保留已读取的区间。只要缓存覆盖请求区间，或已确认列表到达末尾，标签页关闭后也可以直接返回。遇到访问限制或加载停滞时，可能返回部分结果；较长的评论回复串也可能只返回首批可读取的回复。
 
 问题说明和正文为纯文本。图片按出现顺序在原位置显示为 `[图片1]`、`[图片2]` 等。有替代文字时显示为 `[图片1：替代文字]`。`<noscript>` 中的备用内容会跳过。
 
@@ -230,7 +232,9 @@ HTTP 入口适用于服务端客户端调用，带 `Origin` 的浏览器请求�
 
 MCP 工作页会拦截浏览器识别为图片或媒体的请求，以减少内存占用。正文中的图片地址照常返回。登录页可以加载二维码。
 
-将需要查看的图片地址作为 `url` 传给 `zhihu_view_image`。工具只接受 HTTPS 知乎图片 CDN 地址，支持 JPEG、PNG、GIF 和 WebP，单张图最多 2 MiB，下载超时为 10 秒。成功时 `content` 只有一个 `image` 块。失败时返回 `isError: true` 和一条带错误码的文本。
+将需要查看的图片地址作为 `url` 传给 `zhihu_view_image`。也可以先调用 `zhihu_get_answer`，再给图片工具传 `questionId`、`answerId` 和从 1 开始的 `index`。编号取自缓存中的那版回答，原标签页关掉后仍然可用。缓存过期时返回 `cache_miss`，可以先重新读取回答。编号不存在时返回 `image_not_found`，编号对应的地址为空时返回 `image_url_unavailable`。
+
+图片下载只接受 HTTPS 知乎图片 CDN 地址，支持 JPEG、PNG、GIF 和 WebP，单张图最多 2 MiB，下载超时为 10 秒。成功时 `content` 只有一个 `image` 块。失败时返回 `isError: true` 和一条带错误码的文本。
 
 ## 代码结构
 
@@ -263,7 +267,12 @@ src/
         ├── playwright-zhihu-client.ts # Playwright 客户端实现
         ├── login.ts             # 登录、发布二维码及保存快照
         ├── login-diagnostics.ts # 检查账号菜单和首条推荐内容
-        ├── browser-tab-pool.ts  # 分配、复用和回收标签页
+        ├── tab-pool/            # 在线标签页的租用和回收
+        │   ├── browser-tab-pool.ts # 标签页池接口
+        │   └── impl/            # 排队、容量和空闲回收
+        ├── result-cache/        # 独立于标签页的查询结果缓存
+        │   ├── result-cache.ts  # 缓存接口和结果类型
+        │   └── impl/            # 内存快照、过期和容量淘汰
         ├── comment-panel-state.ts # 管理评论排序、续读及楼中楼状态
         ├── browser/
         │   ├── index.ts         # 浏览器模块入口
@@ -289,8 +298,10 @@ src/
 
 首页发起搜索时，`HomePage` 把当前标签页交给 `SearchPage`。登录检查复用 `HomePage` 打开首条推荐，并将标签页交给 `AnswerPage` 或 `ArticlePage`。MCP 按 ID 读取回答时也使用同一个 `AnswerPage` 类。`QuestionPage` 管理问题详情和回答列表，`AnswerPage` 通过 `CommentPanelState` 管理评论面板和楼中楼的分页状态。
 
-六个页面的接口集中在 [pages/page.ts](src/zhihu/impl/pages/page.ts)，供 Playwright 客户端实现内部使用。查看具体页面的操作可以从 `pages/impl/` 下对应的页面类入手。`ZhihuPage` 定义页面标识和打开方法，各页面接口列出自己的业务方法、参数和结果。页面对象通过 `ZhihuTab.run()` 在当前页面上操作，通过 `ZhihuTab.navigate()` 打开或切换页面。标签页在回调前后检查页面状态，原生 Playwright `Page` 只在回调中提供。登录探测允许同一登录流程跨文档跳转。
+六个页面的接口集中在 [pages/page.ts](src/zhihu/impl/pages/page.ts)，供 Playwright 客户端实现内部使用。查看具体页面的操作可以从 `pages/impl/` 下对应的页面类入手。`ZhihuPage` 定义页面标识和打开方法，各页面接口列出自己的业务方法、参数和结果。客户端通过 `ZhihuTab.getAnswer()` 等具名方法执行完整浏览器任务。页面对象通过 `ZhihuTab.run()` 在当前页面上操作，通过 `ZhihuTab.navigate()` 打开或切换页面。标签页在回调前后检查页面状态，原生 Playwright `Page` 只在回调中提供。登录探测允许同一登录流程跨文档跳转。
 
-`BrowserSession` 管 Chromium 会话，`BrowserTabPool` 管标签页的容量、租用和空闲淘汰。`ZhihuTab.open()` 和 `ZhihuTab.close()` 管理单个标签页的生命周期。池子淘汰时调用 `close()`，浏览器主动关页时也会更新标签页状态并释放槽位。关闭中的标签页拒绝新的浏览器操作。`CompletedListCache` 保存已经读完的查询结果，供标签页释放后继续读取。
+`BrowserSession` 管 Chromium 会话，`BrowserTabPool` 管在线标签页的容量、租用和空闲淘汰。客户端按 `key` 借用，按实例归还。池满时先关闭空闲旧页，再在同一会话打开新页。`ZhihuTab.open()` 和 `ZhihuTab.close()` 管理单个标签页的生命周期。
+
+`ZhihuClient` 先查 `ZhihuResultCache`，缓存数据不足时才借用标签页。读完后写入数据快照并归还标签页。结果缓存独立管理容量和过期。
 
 页面类将提取到的图片映射到各自的结果字段，比如搜索页的 `titleImages` 和问题页的 `detailImages`。共享的富文本解析工具提取图片编号和 URL，`viewImage()` 通过 `utils/download-image.ts` 下载指定 URL 的图片。

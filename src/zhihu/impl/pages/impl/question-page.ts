@@ -63,9 +63,8 @@ export class QuestionPage implements ZhihuQuestionPage {
     }));
   }
 
-  completedAnswers(sort: AnswerSort) {
-    const results = this.answers.get(sort)?.list.results;
-    return results?.end ? results : undefined;
+  answersSnapshot(sort: AnswerSort) {
+    return this.answers.get(sort)?.list.results.snapshot();
   }
 
   private async openAnswers(sort: AnswerSort, timeout: number) {

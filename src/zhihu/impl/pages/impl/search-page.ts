@@ -58,8 +58,8 @@ export class SearchPage implements ZhihuSearchPage {
     }));
   }
 
-  completedResults() {
-    return this.results.end ? this.results : undefined;
+  snapshot() {
+    return this.results.snapshot();
   }
 
   private matches(params: URLSearchParams): boolean {

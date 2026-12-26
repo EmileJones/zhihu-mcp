@@ -45,7 +45,11 @@ test("MCP lists schemas, validates IDs and dispatches tools from different provi
     assert.equal(login.structuredContent.status, "access_restricted");
     assert.notEqual(login.isError, true);
     const imageTool = tools.find(tool => tool.name === "zhihu_view_image");
-    assert.deepEqual(imageTool.inputSchema.required, ["url"]);
+    assert.equal(imageTool.inputSchema.type, "object");
+    assert.deepEqual(imageTool.inputSchema.oneOf.map(form => form.required), [
+      ["url"],
+      ["questionId", "answerId", "index"],
+    ]);
     assert.equal(imageTool.outputSchema, undefined);
     for (const tool of tools.filter(tool => tool.name.startsWith("zhihu_") && tool !== imageTool && tool !== loginTool)) {
       const schema = tool.outputSchema.properties.items?.items ?? tool.outputSchema;
@@ -121,7 +125,7 @@ test("MCP returns request_timeout while the browser is still creating the page",
   assert.deepEqual(calls, ["creating", "closed"]);
 });
 
-test("MCP returns one image block or one error for a single image URL", async t => {
+test("MCP returns one image block or one error for a URL or cached answer image reference", async t => {
   const origin = "https://picx.zhimg.com";
   const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l74AAAAASUVORK5CYII=", "base64");
   const requested = [];
@@ -139,7 +143,16 @@ test("MCP returns one image block or one error for a single image URL", async t 
       default: return new Response(png, { headers });
     }
   };
-  const tool = createZhihuImageTool({ viewImage: url => downloadImage(url, fetchImage) });
+  const references = [];
+  const tool = createZhihuImageTool({
+    viewImage(input) {
+      if (typeof input === "string") return downloadImage(input, fetchImage);
+      references.push(input);
+      return input.index === 3
+        ? Promise.resolve({ mimeType: "image/png", data: png })
+        : Promise.resolve({ code: "image_not_found", message: "Image not found" });
+    },
+  });
   const server = createMcpServer([{ getTools: () => [tool] }]);
   const client = new Client({ name: "test", version: "1" });
   t.after(async () => {
@@ -164,6 +177,18 @@ test("MCP returns one image block or one error for a single image URL", async t 
   assert.deepEqual(requested, []);
   const image = { type: "image", mimeType: "image/png", data: png.toString("base64") };
   const url = `${origin}/image.png`;
+  const reference = { questionId: "123", answerId: "456", index: 3 };
+  const callReference = args => client.callTool({ name: tool.name, arguments: args });
+  assert.equal((await callReference({ ...reference, url })).isError, true);
+  assert.equal((await callReference({ questionId: "123", index: 3 })).isError, true);
+  assert.equal((await callReference({ ...reference, questionId: "abc" })).isError, true);
+  assert.equal((await callReference({ ...reference, index: 0 })).isError, true);
+  assert.deepEqual(references, []);
+  assert.deepEqual(await callReference(reference), { content: [image] });
+  const missing = await callReference({ ...reference, index: 4 });
+  assert.equal(missing.isError, true);
+  assert.equal(JSON.parse(missing.content[0].text).code, "image_not_found");
+  assert.deepEqual(references, [reference, { ...reference, index: 4 }]);
   assert.deepEqual(await call(url), { content: [image] });
   assert.deepEqual(await call(url), { content: [image] });
   assert.deepEqual(requested, [url, url]);

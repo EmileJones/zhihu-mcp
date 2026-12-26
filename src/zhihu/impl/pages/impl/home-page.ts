@@ -7,6 +7,11 @@ import { checkPage, checkStatus, hasSessionCookie, visit } from "../../utils/bro
 import { normalizePageTimeout } from "../../utils/browser-response.js";
 import type { ZhihuTab } from "../zhihu-tab.js";
 
+import { AnswerPage } from "./answer-page.js";
+import { ArticlePage } from "./article-page.js";
+import { QuestionPage } from "./question-page.js";
+import { SearchPage } from "./search-page.js";
+
 export class HomePage implements ZhihuHomePage {
   readonly kind = "home";
 
@@ -41,7 +46,7 @@ export class HomePage implements ZhihuHomePage {
   }
 
   submitSearch(keyword: string, timeout: number): Promise<ZhihuSearchPage> {
-    return this.tab.search(this, keyword).open(timeout);
+    return new SearchPage(this.tab, this, keyword).open(timeout);
   }
 
   waitForAccountMenu(timeout: number): Promise<boolean> {
@@ -64,12 +69,12 @@ export class HomePage implements ZhihuHomePage {
       const match = homepage.questionOrAnswerPath.exec(target.pathname);
       if (!match) return undefined;
       const [, questionId, answerId] = match;
-      const post = answerId ? this.tab.answer({ questionId, answerId }) : this.tab.question(questionId);
+      const post = answerId ? new AnswerPage(this.tab, { questionId, answerId }) : new QuestionPage(this.tab, questionId);
       return post.open(timeout, this);
     }
     if (target?.origin === articleOrigin) {
       const articleId = homepage.articlePath.exec(target.pathname)?.[1];
-      if (articleId) return this.tab.article(articleId).open(timeout, this);
+      if (articleId) return new ArticlePage(this.tab, articleId).open(timeout, this);
     }
   }
 

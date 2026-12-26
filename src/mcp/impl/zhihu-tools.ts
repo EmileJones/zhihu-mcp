@@ -2,6 +2,7 @@ import type { z } from "zod";
 import { AppError } from "../../error/index.js";
 import {
   answerDetail,
+  answerImageReference,
   answerSummary,
   checkLoginInput,
   commentReply,
@@ -94,10 +95,10 @@ export function createZhihuImageTool(client: Pick<ZhihuQueryClient, "viewImage">
     name,
     register(server) {
       server.registerTool(name, {
-        description: "查看一张知乎图片，传入正文或摘要图片列表中的 URL。",
+        description: "查看一张知乎图片。传入图片 URL，或传入问题 ID、回答 ID 和已缓存回答正文中的图片编号。",
         inputSchema: viewImageInput,
-      }, async ({ url }) => {
-        const image = await client.viewImage(url);
+      }, async input => {
+        const image = await client.viewImage(input.url ?? answerImageReference.parse(input));
         if ("code" in image) {
           return { isError: true, content: [{ type: "text", text: JSON.stringify(image) }] };
         }

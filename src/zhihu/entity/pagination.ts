@@ -43,3 +43,8 @@ export type PageResult<Item> = PagedItems<Item> & {
     stopReason: PageStopReason;
   };
 };
+
+export type ListSnapshot<Item> = {
+  readonly items: readonly Item[];
+  readonly end: boolean;
+};

@@ -1,15 +1,12 @@
 import type { AnswerDetail, AnswerSort, AnswerSummary } from "../../entity/answer.js";
 import type { CommentReply, CommentSort, RootComment } from "../../entity/comment.js";
-import type { PageQuery, PageResult } from "../../entity/pagination.js";
+import type { ListSnapshot, PageQuery, PageResult } from "../../entity/pagination.js";
 import type { QuestionDetail, QuestionHit } from "../../entity/question.js";
 
-export interface CompletedPageResults<Item> {
-  read(query: Required<PageQuery>): PageResult<Item>;
-}
-
-export interface CompletedComments {
-  comments: ReadonlyMap<CommentSort, CompletedPageResults<RootComment>>;
-  replies: ReadonlyMap<string, CompletedPageResults<CommentReply>>;
+export interface CommentSnapshots {
+  comments: ReadonlyMap<CommentSort, ListSnapshot<RootComment>>;
+  replies: ReadonlyMap<string, ListSnapshot<CommentReply>>;
+  finished: boolean;
 }
 
 export interface ZhihuPage<Kind extends string = string, Opened = unknown> {
@@ -28,14 +25,14 @@ export interface ZhihuHomePage extends ZhihuPage<"home", ZhihuHomePage> {
 
 export interface ZhihuSearchPage extends ZhihuPage<"search", ZhihuSearchPage> {
   read(query: Required<PageQuery>, timeoutMs: number): Promise<PageResult<QuestionHit>>;
-  completedResults(): CompletedPageResults<QuestionHit> | undefined;
+  snapshot(): ListSnapshot<QuestionHit>;
 }
 
 export interface ZhihuQuestionPage extends ZhihuPage<"question", ZhihuQuestionPage> {
   open(timeoutMs: number, from?: ZhihuHomePage): Promise<ZhihuQuestionPage>;
   readDetail(timeoutMs: number): Promise<QuestionDetail>;
   readAnswers(sort: AnswerSort, query: Required<PageQuery>, timeoutMs: number): Promise<PageResult<AnswerSummary>>;
-  completedAnswers(sort: AnswerSort): CompletedPageResults<AnswerSummary> | undefined;
+  answersSnapshot(sort: AnswerSort): ListSnapshot<AnswerSummary> | undefined;
 }
 
 export interface ZhihuAnswerPage extends ZhihuPage<"answer", ZhihuAnswerPage> {
@@ -43,7 +40,7 @@ export interface ZhihuAnswerPage extends ZhihuPage<"answer", ZhihuAnswerPage> {
   readDetail(timeoutMs: number): Promise<AnswerDetail>;
   readComments(sort: CommentSort, query: Required<PageQuery>, timeoutMs: number): Promise<PageResult<RootComment>>;
   readReplies(rootId: string, query: Required<PageQuery>, timeoutMs: number): Promise<PageResult<CommentReply>>;
-  completedComments(): CompletedComments | undefined;
+  commentSnapshots(): CommentSnapshots;
 }
 
 export interface ZhihuArticlePage extends ZhihuPage<"article", ZhihuArticlePage> {

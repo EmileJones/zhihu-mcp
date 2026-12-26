@@ -1,183 +1,170 @@
 import { beforeDeadline, BrowserError, BrowserSession, checkDeadline, type PageSession } from "./browser/index.js";
-import { BrowserTabPool } from "./browser-tab-pool.js";
-import { getAnswerInput, listAnswersInput, type AnswerSummary, type GetAnswerInput, type ListAnswersInput } from "../entity/answer.js";
+import type { BrowserTabPool } from "./tab-pool/browser-tab-pool.js";
+import { DefaultBrowserTabPool } from "./tab-pool/impl/default-browser-tab-pool.js";
+import { getAnswerInput, listAnswersInput, type GetAnswerInput, type ListAnswersInput } from "../entity/answer.js";
 import type { ZhihuClient } from "../client.js";
 import type { ZhihuClientOptions } from "../entity/client-options.js";
-import { listCommentsInput, listRepliesInput, type CommentReply, type ListCommentsInput, type ListRepliesInput, type RootComment } from "../entity/comment.js";
+import { listCommentsInput, listRepliesInput, type ListCommentsInput, type ListRepliesInput } from "../entity/comment.js";
+import { answerImageReference, type AnswerImageReference, type ImageDownload } from "../entity/image.js";
 import type { LoginOptions, LoginStatusResult, ManualHomeCheckOptions, QrLoginOptions } from "../entity/login.js";
-import type { CompletedPageResults, ZhihuAnswerPage, ZhihuQuestionPage, ZhihuSearchPage } from "./pages/page.js";
-import type { PageQuery, PageResult } from "../entity/pagination.js";
-import { searchQuestionsInput, zhihuId, type QuestionHit, type SearchQuestionsInput } from "../entity/question.js";
+import type { ListSnapshot, PageQuery, PageResult } from "../entity/pagination.js";
+import { searchQuestionsInput, zhihuId, type SearchQuestionsInput } from "../entity/question.js";
 import { ZhihuError } from "../error/index.js";
-import { downloadImage } from "./utils/download-image.js";
-import { inspectLogin, loginCheckFailure } from "./login-diagnostics.js";
+import { loginCheckFailure } from "./login-diagnostics.js";
 import { runZhihuLogin } from "./login.js";
-import { emptyPage, pageStop } from "./utils/pagination.js";
-import { ZhihuTab, type ZhihuTabPages } from "./pages/zhihu-tab.js";
+import type { CommentSnapshots } from "./pages/page.js";
+import { ZhihuTab } from "./pages/zhihu-tab.js";
+import { MemoryZhihuResultCache, type ZhihuCacheEntries, type ZhihuResultCache } from "./result-cache/index.js";
+import { downloadImage } from "./utils/download-image.js";
+import { sliceList } from "./utils/pagination.js";
 
-type TabKey = string | symbol;
-type TabQueryState = {
-  finished?: boolean;
-  search?: ZhihuSearchPage;
-  question?: ZhihuQuestionPage;
-  answer?: ZhihuAnswerPage;
-};
-type TabTask<Result> = (tab: ZhihuTabPages, data: TabQueryState, deadlineMs: number) => Promise<Result>;
-
-class CompletedListCache<Item> {
-  private readonly entries = new Map<string, { results: CompletedPageResults<Item>; expiresAt: number }>();
-
-  constructor(private readonly config: ZhihuClientOptions["pageCache"]) {}
-
-  read(key: string, query: Required<PageQuery>): PageResult<Item> | undefined {
-    const entry = this.entries.get(key);
-    if (!entry) return undefined;
-    this.entries.delete(key);
-    if (entry.expiresAt <= performance.now()) return undefined;
-    this.remember(key, entry.results);
-    return entry.results.read(query);
-  }
-
-  remember(key: string, results: CompletedPageResults<Item>): void {
-    this.entries.delete(key);
-    this.entries.set(key, { results, expiresAt: performance.now() + this.config.idleTtlMs });
-    if (this.entries.size > this.config.maxPages) {
-      const oldest = this.entries.keys().next().value;
-      if (oldest !== undefined) this.entries.delete(oldest);
-    }
-  }
-
-  clear(): void {
-    this.entries.clear();
-  }
-}
+type DetailKind = "question" | "answer";
+type ListKind = Exclude<keyof ZhihuCacheEntries, DetailKind>;
+type ListItem<K extends ListKind> = ZhihuCacheEntries[K]["items"][number];
 
 export class PlaywrightZhihuClient implements ZhihuClient {
-  private readonly tabs: BrowserTabPool<TabKey, TabQueryState>;
-  private readonly completedSearches: CompletedListCache<QuestionHit>;
-  private readonly completedAnswers: CompletedListCache<AnswerSummary>;
-  private readonly completedComments: CompletedListCache<RootComment>;
-  private readonly completedReplies: CompletedListCache<CommentReply>;
+  private readonly tabs: BrowserTabPool;
+  private readonly cache: ZhihuResultCache;
   private ownedBrowser?: BrowserSession;
   private closing?: Promise<void>;
 
-  constructor(private readonly browser: PageSession, private readonly config: ZhihuClientOptions) {
-    this.tabs = new BrowserTabPool(browser, config.pageCache);
-    this.completedSearches = new CompletedListCache(config.pageCache);
-    this.completedAnswers = new CompletedListCache(config.pageCache);
-    this.completedComments = new CompletedListCache(config.pageCache);
-    this.completedReplies = new CompletedListCache(config.pageCache);
+  constructor(browser: PageSession, private readonly config: ZhihuClientOptions) {
+    this.cache = new MemoryZhihuResultCache(config.resultCache);
+    this.tabs = new DefaultBrowserTabPool(browser, config.pageCache);
   }
 
   static async open(options: ZhihuClientOptions): Promise<ZhihuClient> {
     const browser = await BrowserSession.launch(options.browser.storageStatePath, options.browser.headed);
-    const client = new PlaywrightZhihuClient(browser, options);
-    client.ownedBrowser = browser;
-    return client;
+    try {
+      const client = new PlaywrightZhihuClient(browser, options);
+      client.ownedBrowser = browser;
+      return client;
+    } catch (error) {
+      await browser.close().catch(() => undefined);
+      throw error;
+    }
   }
 
   async checkLogin(): Promise<LoginStatusResult> {
     try {
-      return await this.runInTab(Symbol(), true, tab => inspectLogin(tab.home(), this.responseTimeout));
+      const { value } = await this.runInTab(Symbol(), async (tab, deadline) => ({
+        value: await tab.checkLogin(this.responseTimeout, deadline), finished: true,
+      }));
+      return value;
     } catch (error) {
       return loginCheckFailure(error);
     }
   }
 
-  async searchQuestions(input: SearchQuestionsInput): Promise<PageResult<QuestionHit>> {
+  async searchQuestions(input: SearchQuestionsInput) {
     const { keyword, ...query } = searchQuestionsInput.parse(input);
-    const key = `search:${keyword}`;
-    return this.runList(key, key, query, this.completedSearches, async (tab, data, deadlineMs) => {
-      if (!data.search) {
-        if (query.offset !== 0) return emptyPage(query, "offset_not_loaded");
-        try {
-          const home = await tab.home().openForSearch(this.responseTimeout);
-          data.search = await home.submitSearch(keyword, this.responseTimeout);
-        } catch (error) {
-          return emptyPage(query, pageStop(error));
-        }
-      }
-      const result = await data.search.read(query, this.responseTimeout);
-      checkDeadline(deadlineMs);
-      const completed = data.search.completedResults();
-      if (completed) {
-        this.completedSearches.remember(key, completed);
-        data.finished = true;
-      }
-      return result;
+    return this.runList("search", keyword, `search:${keyword}`, query, async (tab, deadline) => {
+      const read = await tab.searchQuestions(keyword, query, this.responseTimeout, deadline);
+      return { ...read, finished: read.snapshot?.end === true };
     });
   }
 
   async getQuestion(questionId: string) {
-    const validated = zhihuId.parse(questionId);
-    return this.runInTab(Symbol(), true, async tab => {
-      const question = await tab.question(validated).open(this.responseTimeout);
-      return question.readDetail(this.responseTimeout);
-    });
+    const id = zhihuId.parse(questionId);
+    return this.runDetail("question", id, (tab, deadline) => tab.getQuestion(id, this.responseTimeout, deadline));
   }
 
-  async listAnswers(input: ListAnswersInput): Promise<PageResult<AnswerSummary>> {
+  async listAnswers(input: ListAnswersInput) {
     const { questionId, sort, ...query } = listAnswersInput.parse(input);
-    const key = `answers:${questionId}:${sort}`;
-    return this.runList(key, key, query, this.completedAnswers, async (tab, data, deadlineMs) => {
-      const question = data.question ??= tab.question(questionId);
-      const result = await question.readAnswers(sort, query, this.responseTimeout);
-      checkDeadline(deadlineMs);
-      const completed = question.completedAnswers(sort);
-      if (completed) {
-        this.completedAnswers.remember(key, completed);
-        data.finished = true;
-      }
-      return result;
+    const key = `${questionId}:${sort}`;
+    return this.runList("answers", key, `answers:${key}`, query, async (tab, deadline) => {
+      const read = await tab.listAnswers(questionId, sort, query, this.responseTimeout, deadline);
+      return { ...read, finished: read.snapshot?.end === true };
     });
   }
 
   async getAnswer(input: GetAnswerInput) {
     const ref = getAnswerInput.parse(input);
-    return this.runInTab(Symbol(), true, async tab => {
-      const answer = await tab.answer(ref).open(this.responseTimeout);
-      return answer.readDetail(this.responseTimeout);
-    });
+    return this.runDetail("answer", answerKey(ref), (tab, deadline) => tab.getAnswer(ref, this.responseTimeout, deadline));
   }
 
-  async listComments(input: ListCommentsInput): Promise<PageResult<RootComment>> {
+  async listComments(input: ListCommentsInput) {
     const { questionId, answerId, sort, ...query } = listCommentsInput.parse(input);
-    const key = `comments:${questionId}:${answerId}`;
-    return this.runList(key, `${key}:${sort}`, query, this.completedComments, async (tab, data, deadlineMs) => {
-      const answer = data.answer ??= tab.answer({ questionId, answerId });
-      data.finished = false;
-      const result = await answer.readComments(sort, query, this.responseTimeout);
-      checkDeadline(deadlineMs);
-      data.finished = this.cacheCompletedComments(key, answer);
-      return result;
+    const ref = { questionId, answerId };
+    const key = answerKey(ref);
+    return this.runList("comments", `${key}:${sort}`, `discussion:${key}`, query, async (tab, deadline) => {
+      const { result, snapshots } = await tab.listComments(ref, sort, query, this.responseTimeout, deadline);
+      this.cacheDiscussion(key, snapshots, deadline);
+      return { result, finished: snapshots.finished };
     });
   }
 
-  async listCommentReplies(input: ListRepliesInput): Promise<PageResult<CommentReply>> {
+  async listCommentReplies(input: ListRepliesInput) {
     const { questionId, answerId, rootCommentId, ...query } = listRepliesInput.parse(input);
-    const key = `comments:${questionId}:${answerId}`;
-    return this.runList(key, `${key}:${rootCommentId}`, query, this.completedReplies, async (tab, data, deadlineMs) => {
-      const answer = data.answer ??= tab.answer({ questionId, answerId });
-      const result = await answer.readReplies(rootCommentId, query, this.responseTimeout);
-      checkDeadline(deadlineMs);
-      data.finished = this.cacheCompletedComments(key, answer);
-      return result;
+    const ref = { questionId, answerId };
+    const key = answerKey(ref);
+    return this.runList("replies", `${key}:${rootCommentId}`, `discussion:${key}`, query, async (tab, deadline) => {
+      const { result, snapshots } = await tab.listCommentReplies(ref, rootCommentId, query, this.responseTimeout, deadline);
+      this.cacheDiscussion(key, snapshots, deadline);
+      return { result, finished: snapshots.finished };
     });
   }
 
-  viewImage(url: string) {
-    return downloadImage(url);
+  async viewImage(input: string | AnswerImageReference): Promise<ImageDownload> {
+    if (typeof input === "string") return downloadImage(input);
+    this.checkOpen();
+    const ref = answerImageReference.parse(input);
+    const answer = this.cache.get("answer", answerKey(ref));
+    if (!answer) return { code: "cache_miss", message: "回答详情未缓存或已过期，请先重新读取该回答。" };
+    const image = answer.images.find(candidate => candidate.index === ref.index);
+    if (!image) return { code: "image_not_found", message: `回答中没有第 ${ref.index} 张图。` };
+    if (!image.url) return { code: "image_url_unavailable", message: `第 ${ref.index} 张图的地址不可用。` };
+    return downloadImage(image.url);
   }
 
-  private runList<Item>(
-    pageKey: string, resultKey: string, query: Required<PageQuery>, completed: CompletedListCache<Item>,
-    task: TabTask<PageResult<Item>>,
-  ): Promise<PageResult<Item>> {
-    this.tabs.checkOpen();
-    const cached = completed.read(resultKey, query);
-    if (cached) return Promise.resolve(cached);
-    return this.runInTab(pageKey, query.offset === 0, task,
-      () => completed.read(resultKey, query) ?? emptyPage(query, "offset_not_loaded"));
+  private async runDetail<K extends DetailKind>(
+    kind: K, key: string, read: (tab: ZhihuTab, deadline: number) => Promise<ZhihuCacheEntries[K]>,
+  ): Promise<ZhihuCacheEntries[K]> {
+    this.checkOpen();
+    const cached = this.cache.get(kind, key);
+    if (cached) return cached;
+    const { value } = await this.runInTab(`${kind}:${key}`, async (tab, deadline) => {
+      const queued = this.cache.get(kind, key);
+      if (queued) return { value: queued, finished: true };
+      const value = await read(tab, deadline);
+      checkDeadline(deadline);
+      this.cache.set(kind, key, value);
+      return { value, finished: true };
+    });
+    return value;
+  }
+
+  private async runList<K extends ListKind>(
+    kind: K, key: string, tabKey: string, query: Required<PageQuery>,
+    read: (tab: ZhihuTab, deadline: number) => Promise<{
+      result: PageResult<ListItem<K>>;
+      snapshot?: ZhihuCacheEntries[K];
+      finished: boolean;
+    }>,
+  ): Promise<PageResult<ListItem<K>>> {
+    this.checkOpen();
+    const cached = this.cache.get(kind, key);
+    if (covers(cached, query)) return sliceList<ListItem<K>>(cached.items, cached.end, query);
+
+    const { value } = await this.runInTab(tabKey, async (tab, deadline) => {
+      const queued = this.cache.get(kind, key);
+      if (covers(queued, query)) return { value: sliceList<ListItem<K>>(queued.items, queued.end, query), finished: false };
+      const { result, snapshot, finished } = await read(tab, deadline);
+      checkDeadline(deadline);
+      if (snapshot && (snapshot.end || snapshot.items.length > 0)) this.cache.set(kind, key, snapshot);
+      return { value: result, finished };
+    });
+    return value;
+  }
+
+  private cacheDiscussion(key: string, snapshots: CommentSnapshots, deadline: number): void {
+    checkDeadline(deadline);
+    for (const [sort, snapshot] of snapshots.comments) {
+      if (snapshot.end || snapshot.items.length > 0) this.cache.set("comments", `${key}:${sort}`, snapshot);
+    }
+    for (const [rootId, snapshot] of snapshots.replies) {
+      if (snapshot.end || snapshot.items.length > 0) this.cache.set("replies", `${key}:${rootId}`, snapshot);
+    }
   }
 
   private get responseTimeout(): number {
@@ -189,55 +176,53 @@ export class PlaywrightZhihuClient implements ZhihuClient {
   }
 
   private async closeResources(): Promise<void> {
+    this.cache.close();
     try {
       await this.tabs.close();
     } finally {
-      this.completedSearches.clear();
-      this.completedAnswers.clear();
-      this.completedComments.clear();
-      this.completedReplies.clear();
       await this.ownedBrowser?.close();
     }
   }
 
+  private checkOpen(): void {
+    if (this.closing) throw new ZhihuError("browser_unavailable", "Zhihu client is closing");
+  }
+
   private async runInTab<Result>(
-    key: TabKey, create: boolean, task: TabTask<Result>, onMissing?: () => Result,
-  ): Promise<Result> {
-    const timeoutSeconds = this.config.pageCache.taskTimeoutSeconds;
-    const deadlineMs = performance.now() + timeoutSeconds * 1_000;
-    const entry = await this.tabs.acquire(key, create, timeoutSeconds);
-    if (!entry) {
-      checkDeadline(deadlineMs);
-      if (onMissing) return onMissing();
-      throw new ZhihuError("browser_unavailable", "The work page was unavailable");
-    }
-    let pageReady = false;
+    key: string | symbol, task: (tab: ZhihuTab, deadlineMs: number) => Promise<{ value: Result; finished: boolean }>,
+  ): Promise<{ value: Result; finished: boolean }> {
+    this.checkOpen();
+    const deadlineMs = performance.now() + this.config.pageCache.taskTimeoutSeconds * 1_000;
+    const tab = await this.tabs.acquire(key, deadlineMs);
+    let closeTab = true;
     let timedOut = false;
     try {
-      await beforeDeadline(entry.ready, deadlineMs);
-      this.tabs.checkOpen();
+      this.checkOpen();
       checkDeadline(deadlineMs);
-      pageReady = true;
-      const remainingSeconds = (deadlineMs - performance.now()) / 1_000;
-      return await entry.tab.execute(tab => task(tab, entry.data, deadlineMs), remainingSeconds);
+      const outcome = await task(tab, deadlineMs);
+      closeTab = outcome.finished;
+      return outcome;
     } catch (error) {
       timedOut = (error instanceof BrowserError || error instanceof ZhihuError) && error.code === "request_timeout";
       throw error;
     } finally {
-      const keep = pageReady && typeof key === "string" && !entry.data.finished;
-      const release = this.tabs.release(key, entry, keep);
+      const release = closeTab
+        ? tab.close().catch(() => undefined).then(() => this.tabs.release(tab))
+        : this.tabs.release(tab);
       if (timedOut) void release.catch(() => undefined);
       else await beforeDeadline(release, deadlineMs);
     }
   }
+}
 
-  private cacheCompletedComments(key: string, answer: ZhihuAnswerPage): boolean {
-    const completed = answer.completedComments();
-    if (!completed) return false;
-    for (const [sort, results] of completed.comments) this.completedComments.remember(`${key}:${sort}`, results);
-    for (const [rootId, results] of completed.replies) this.completedReplies.remember(`${key}:${rootId}`, results);
-    return true;
-  }
+function answerKey({ questionId, answerId }: GetAnswerInput): string {
+  return `${questionId}:${answerId}`;
+}
+
+function covers<Snapshot extends ListSnapshot<unknown>>(
+  value: Snapshot | undefined, query: Required<PageQuery>,
+): value is Snapshot {
+  return value !== undefined && (value.end || value.items.length >= query.offset + query.limit);
 }
 
 export const openZhihuClient = PlaywrightZhihuClient.open;
@@ -260,7 +245,7 @@ export async function openHomeForManualCheck({ storageStatePath, signal, onNavig
   try {
     if (signal?.aborted) return;
     await tab.open();
-    const navigation = tab.execute(work => work.home().openForManualCheck(20_000))
+    const navigation = tab.openHomeForManualCheck(20_000)
       .catch(() => undefined)
       .then(status => {
         if (!signal?.aborted) onNavigation?.(status);

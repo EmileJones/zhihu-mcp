@@ -1,4 +1,4 @@
-import { pageStopReason, type PageQuery, type PageResult, type PageStopReason } from "../../entity/pagination.js";
+import { pageStopReason, type ListSnapshot, type PageQuery, type PageResult, type PageStopReason } from "../../entity/pagination.js";
 import { ZhihuError } from "../../error/index.js";
 
 export class PaginatedResults<Item> {
@@ -27,18 +27,27 @@ export class PaginatedResults<Item> {
     return this.items.length - previousCount;
   }
 
-  read(query: Required<PageQuery>, reason?: PageStopReason): PageResult<Item> {
-    const items = this.items.slice(query.offset, query.offset + query.limit);
-    const hasBuffered = this.items.length > query.offset + items.length;
-    const hasMore = hasBuffered ? true : this.end ? false : null;
-    return {
-      items,
-      page: {
-        ...query, cachedCount: this.items.length, hasMore,
-        stopReason: reason ?? (this.end && !hasBuffered ? "end" : "limit"),
-      },
-    };
+  snapshot(): ListSnapshot<Item> {
+    return { items: this.items.slice(), end: this.end };
   }
+
+  read(query: Required<PageQuery>, reason?: PageStopReason): PageResult<Item> {
+    return sliceList(this.items, this.end, query, reason);
+  }
+}
+
+export function sliceList<Item>(
+  source: readonly Item[], end: boolean, query: Required<PageQuery>, reason?: PageStopReason,
+): PageResult<Item> {
+  const items = source.slice(query.offset, query.offset + query.limit);
+  const hasBuffered = source.length > query.offset + items.length;
+  return {
+    items,
+    page: {
+      ...query, cachedCount: source.length, hasMore: hasBuffered ? true : end ? false : null,
+      stopReason: reason ?? (end && !hasBuffered ? "end" : "limit"),
+    },
+  };
 }
 
 export async function fillPage<Item>(

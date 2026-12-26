@@ -9,4 +9,10 @@ export interface ZhihuClientOptions {
     readonly maxPages: number;
     readonly taskTimeoutSeconds: number;
   };
+  readonly resultCache?: ZhihuResultCacheOptions;
+}
+
+export interface ZhihuResultCacheOptions {
+  readonly maxBytes?: number;
+  readonly ttlMs?: number;
 }

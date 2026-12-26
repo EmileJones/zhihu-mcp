@@ -1,5 +1,5 @@
 import { imagePolicy } from "../constant/site.js";
-import { imageMimeType, type ImageDownload, type ImageErrorCode, type ImageMimeType } from "../../entity/image.js";
+import { imageMimeType, type ImageDownload, type ImageDownloadErrorCode, type ImageMimeType } from "../../entity/image.js";
 import { imageUrl } from "./image-url.js";
 
 const failureMessages = {
@@ -10,7 +10,7 @@ const failureMessages = {
   too_large: "图片超过 2 MiB。",
   timeout: "下载图片超时。",
   download_failed: "下载图片失败。",
-} satisfies Record<ImageErrorCode, string>;
+} satisfies Record<ImageDownloadErrorCode, string>;
 
 function hasImageSignature(data: Buffer, mimeType: ImageMimeType): boolean {
   switch (mimeType) {
@@ -23,7 +23,7 @@ function hasImageSignature(data: Buffer, mimeType: ImageMimeType): boolean {
 }
 
 export async function downloadImage(url: string, fetchImage: typeof fetch = fetch): Promise<ImageDownload> {
-  const failure = (code: ImageErrorCode) => ({ code, message: failureMessages[code] });
+  const failure = (code: ImageDownloadErrorCode) => ({ code, message: failureMessages[code] });
   const target = imageUrl(url);
   if (!target) return failure("invalid_url");
 

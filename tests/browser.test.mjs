@@ -15,6 +15,8 @@ import { test } from "node:test";
 import { BrowserSession } from "../dist/zhihu/impl/browser/index.js";
 import { loadConfig } from "../dist/config.js";
 import { createQrImageOutput, writeTerminalQrCode } from "../dist/app/qr-output.js";
+import { HomePage } from "../dist/zhihu/impl/pages/impl/home-page.js";
+import { AnswerPage } from "../dist/zhihu/impl/pages/impl/answer-page.js";
 import { ZhihuTab } from "../dist/zhihu/impl/pages/zhihu-tab.js";
 import { createMcpServer, createZhihuTools } from "../dist/mcp/index.js";
 import { PlaywrightZhihuClient } from "../dist/zhihu/impl/playwright-zhihu-client.js";
@@ -27,9 +29,10 @@ const rootCommentId = "11623453195";
 const answerPath = `/question/${questionId}/answer/${answerId}`;
 const commentsPath = `/api/v4/comment_v5/answers/${answerId}/root_comment`;
 const chartUrl = "https://picx.zhimg.com/chart.png";
+const thirdImage = "https://picx.zhimg.com/third.png";
 const answer = { id: answerId, question: { id: questionId },
   excerpt: `<img src="${chartUrl}">`,
-  content: `<p>Answer body</p><p><img src="${chartUrl}" alt="Chart"> <img src="https://example.test/photo.png"></p>`,
+  content: `<p>Answer body</p><p><img src="${chartUrl}" alt="Chart"> <img src="https://example.test/photo.png"> <img src="${thirdImage}"></p>`,
   contentNeedTruncated: false };
 const firstComment = { id: rootCommentId, content: `Root <img src="${chartUrl}">`, child_comment_count: 2,
   child_comments: [{ id: "11", content: `First <img src="${chartUrl}">`, reply_root_comment_id: rootCommentId }] };
@@ -610,15 +613,15 @@ test("home hands its work page to the same answer page used for direct reads", {
       return serveFixture(route, []);
     }));
     const timeout = 1_000;
-    await tab.execute(async work => {
-      const home = await work.home().open(timeout);
+    await tab.execute(async () => {
+      const home = await new HomePage(tab).open(timeout);
       assert.equal(await home.waitForAccountMenu(timeout), true);
       const recommended = await home.openFirstRecommendation(timeout);
       assert.ok(recommended);
       const detail = await recommended.readDetail(timeout);
       assert.equal(detail.answerId, answerId);
       await assert.rejects(async () => home.waitForAccountMenu(timeout), { code: "browser_unavailable" });
-      const direct = await work.answer({ questionId, answerId }).open(timeout);
+      const direct = await new AnswerPage(tab, { questionId, answerId }).open(timeout);
       assert.deepEqual(await direct.readDetail(timeout), detail);
       await assert.rejects(recommended.readDetail(timeout), { code: "browser_unavailable" });
     });
@@ -628,10 +631,10 @@ test("home hands its work page to the same answer page used for direct reads", {
   }
 });
 
-test("MCP tools expire idle searches and read details after a document reload", {
+test("MCP tools replay expired tabs and serve cached data after a tab closes", {
   skip: process.env.ZHIHU_TEST_BROWSER !== "1",
   timeout: 50_000,
-}, async () => {
+}, async t => {
   const browser = await BrowserSession.launch(undefined, false);
   const client = new Client({ name: "tools-test", version: "1" });
   let zhihu;
@@ -690,6 +693,9 @@ test("MCP tools expire idle searches and read details after a document reload", 
     assert.deepEqual(firstPageA.items[0].titleImages, []);
     assert.deepEqual(firstPageA.items[0].excerptImages, [{ index: 1, url: chartUrl }]);
     assert.deepEqual(firstPageA.items[0].matchedAnswerIds, ["991"]);
+    assert.deepEqual((await call("zhihu_search_questions", { keyword: "A", offset: 1, limit: 1 })).items,
+      firstPageA.items.slice(1, 2));
+    assert.deepEqual(searches, ["A:0"]);
     await call("zhihu_search_questions", { keyword: "B", limit: 20 });
     const question = await call("zhihu_get_question", { questionId });
     assert.equal(question.questionId, questionId);
@@ -710,10 +716,30 @@ test("MCP tools expire idle searches and read details after a document reload", 
     assert.equal(answers.items[0].excerpt, "[图片1]");
     assert.deepEqual(answers.items[0].excerptImages, [{ index: 1, url: chartUrl }]);
     assert.ok(openPages().includes(`/question/${questionId}`));
+    const viewIndexed = index => client.callTool({ name: "zhihu_view_image", arguments: { questionId, answerId, index } });
+    const imageError = async (index, code) => {
+      const error = await viewIndexed(index);
+      assert.equal(error.isError, true);
+      assert.equal(JSON.parse(error.content[0].text).code, code);
+    };
+    await imageError(3, "cache_miss");
     const result = await call("zhihu_get_answer", { questionId, answerId });
     assert.equal(result.url, `${origin}${answerPath}`);
-    assert.equal(result.contentText, "Answer body\n\n[图片1：Chart] [图片2]");
-    assert.deepEqual(result.images, [{ index: 1, url: chartUrl }, { index: 2, url: null }]);
+    assert.equal(result.contentText, "Answer body\n\n[图片1：Chart] [图片2] [图片3]");
+    assert.deepEqual(result.images, [{ index: 1, url: chartUrl }, { index: 2, url: null }, { index: 3, url: thirdImage }]);
+    assert.ok(!openPages().includes(answerPath));
+    const png = PNG.sync.write(new PNG({ width: 1, height: 1 }));
+    const imageFetch = t.mock.method(globalThis, "fetch", async url => {
+      assert.equal(url, thirdImage);
+      return new Response(png, { headers: { "content-type": "image/png" } });
+    });
+    const image = await viewIndexed(3);
+    assert.deepEqual(image.content, [{ type: "image", mimeType: "image/png", data: png.toString("base64") }]);
+    assert.equal(imageFetch.mock.callCount(), 1);
+    imageFetch.mock.restore();
+    await imageError(2, "image_url_unavailable");
+    await imageError(4, "image_not_found");
+    assert.deepEqual(await call("zhihu_get_answer", { questionId, answerId }), result);
     assert.equal(Object.hasOwn(result, "excerpt"), false);
     assert.equal(Object.hasOwn(result, "excerptImages"), false);
     assert.equal(observed.filter(path => path === answerPath).length, 2);
@@ -745,8 +771,9 @@ test("MCP tools expire idle searches and read details after a document reload", 
     await call("zhihu_search_questions", { keyword: "B", limit: 1 });
     await delay(800);
     const expired = await call("zhihu_search_questions", { keyword: "C", offset: 20, limit: 10 });
-    assert.deepEqual(expired, { items: [], page: { offset: 20, limit: 10, hasMore: null } });
-    assert.deepEqual(openPages(), ["/search"]);
+    assert.equal(expired.items[0].questionId, "121");
+    assert.deepEqual(expired.page, { offset: 20, limit: 10, hasMore: false });
+    assert.deepEqual(searches.filter(search => search.startsWith("C:")), ["C:0", "C:0", "C:20"]);
     const pageB = await call("zhihu_search_questions", { keyword: "B", offset: 20, limit: 10 });
     assert.equal(pageB.items[0].questionId, "121");
     const denied = await client.callTool({ name: "zhihu_get_question", arguments: { questionId: "403" } });

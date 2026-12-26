@@ -3,7 +3,7 @@ import type { CommentReply, ListCommentsInput, ListRepliesInput, RootComment } f
 import type { PagedItems } from "./entity/pagination.js";
 import type { QuestionDetail, QuestionHit, SearchQuestionsInput } from "./entity/question.js";
 import type { LoginStatusResult } from "./entity/login.js";
-import type { ImageDownload } from "./entity/image.js";
+import type { AnswerImageReference, ImageDownload } from "./entity/image.js";
 
 export interface ZhihuQueryClient {
   checkLogin(): Promise<LoginStatusResult>;
@@ -13,7 +13,7 @@ export interface ZhihuQueryClient {
   getAnswer(input: GetAnswerInput): Promise<AnswerDetail>;
   listComments(input: ListCommentsInput): Promise<PagedItems<RootComment>>;
   listCommentReplies(input: ListRepliesInput): Promise<PagedItems<CommentReply>>;
-  viewImage(url: string): Promise<ImageDownload>;
+  viewImage(input: string | AnswerImageReference): Promise<ImageDownload>;
 }
 
 export interface ZhihuClient extends ZhihuQueryClient {

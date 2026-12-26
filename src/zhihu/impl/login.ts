@@ -27,7 +27,7 @@ export async function runZhihuLogin(...[options, mode]: LoginRequest): Promise<v
   try {
     signal.throwIfAborted();
     await tab.open();
-    const status = await tab.execute(work => work.signIn().open(navigationTimeoutMs));
+    const status = await tab.openSignIn(navigationTimeoutMs);
     signal.throwIfAborted();
     if (status === undefined || status >= 400) options.onNavigationIssue?.(status);
 
@@ -57,11 +57,7 @@ async function waitForLogin(
 ): Promise<void> {
   for (;;) {
     signal.throwIfAborted();
-    const state = await tab.execute(async work => {
-      const signIn = work.signIn();
-      if (await signIn.isLoggedIn()) return { loggedIn: true };
-      return { loggedIn: false, image: publishQr ? await signIn.captureQrCode() : undefined };
-    });
+    const state = await tab.readSignIn(publishQr !== undefined);
     signal.throwIfAborted();
     if (state.loggedIn) return;
     if (publishQr) await publishQr(state.image);

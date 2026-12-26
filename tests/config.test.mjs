@@ -27,12 +27,18 @@ test("a partial configuration uses defaults and accepts environment overrides", 
     server: { transport: "stdio", host: "0.0.0.0", port: 3001 },
     login: { timeoutMs: 90_000 },
     pageCache: { maxPages: 12, taskTimeoutSeconds: 45 },
+    resultCache: { maxBytes: 4_096, ttlMs: 30_000 },
   }));
   const config = loadConfig({ ...env, ZHIHU_HTTP_PORT: "3002" });
   assert.equal(config.login.timeoutMs, 90_000);
   assert.equal(config.pageCache.idleTtlMs, 120_000);
   assert.equal(config.pageCache.maxPages, 12);
   assert.equal(config.pageCache.taskTimeoutSeconds, 45);
+  assert.deepEqual(config.resultCache, { maxBytes: 4_096, ttlMs: 30_000 });
+  assert.deepEqual(loadConfig({ ...env, ZHIHU_RESULT_CACHE_MAX_BYTES: "8192",
+    ZHIHU_RESULT_CACHE_TTL_MS: "5000" }).resultCache, { maxBytes: 8_192, ttlMs: 5_000 });
+  assert.throws(() => loadConfig({ ...env, ZHIHU_RESULT_CACHE_MAX_BYTES: "0" }), /ZHIHU_RESULT_CACHE_MAX_BYTES/);
+  assert.throws(() => loadConfig({ ...env, ZHIHU_RESULT_CACHE_TTL_MS: "0" }), /ZHIHU_RESULT_CACHE_TTL_MS/);
   assert.equal(loadConfig({ ...env, ZHIHU_MAX_PAGES: "4" }).pageCache.maxPages, 4);
   assert.equal(loadConfig({ ...env, ZHIHU_BROWSER_TASK_TIMEOUT_SECONDS: "60" }).pageCache.taskTimeoutSeconds, 60);
   assert.throws(() => loadConfig({ ...env, ZHIHU_BROWSER_TASK_TIMEOUT_SECONDS: "0" }), /ZHIHU_BROWSER_TASK_TIMEOUT_SECONDS/);

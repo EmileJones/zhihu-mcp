@@ -1,15 +1,16 @@
 import type { Cookie, Page } from "playwright";
-import type { PageOptions, PageSession, PageState } from "../browser/index.js";
-import type { GetAnswerInput } from "../../entity/answer.js";
-import type {
-  ZhihuAnswerPage, ZhihuArticlePage, ZhihuHomePage, ZhihuPage, ZhihuQuestionPage, ZhihuSearchPage, ZhihuSignInPage,
-} from "./page.js";
+import { checkDeadline, type PageOptions, type PageSession, type PageState } from "../browser/index.js";
+import type { AnswerSort, AnswerSummary, GetAnswerInput } from "../../entity/answer.js";
+import type { CommentReply, CommentSort, RootComment } from "../../entity/comment.js";
+import type { ListSnapshot, PageQuery, PageResult } from "../../entity/pagination.js";
+import type { QuestionHit } from "../../entity/question.js";
 import { ZhihuError } from "../../error/index.js";
+import { inspectLogin } from "../login-diagnostics.js";
+import { emptyPage, pageStop, sliceList } from "../utils/pagination.js";
+import type { CommentSnapshots, ZhihuPage, ZhihuSearchPage, ZhihuSignInPage } from "./page.js";
 import { AnswerPage } from "./impl/answer-page.js";
-import { ArticlePage } from "./impl/article-page.js";
 import { HomePage } from "./impl/home-page.js";
 import { QuestionPage } from "./impl/question-page.js";
-import { SearchPage } from "./impl/search-page.js";
 import { SignInPage } from "./impl/sign-in-page.js";
 
 type TabLifecycle =
@@ -19,11 +20,20 @@ type TabLifecycle =
   | { status: "closing"; done: Promise<void> }
   | { status: "closed" };
 
+export interface TabListResult<Item> {
+  result: PageResult<Item>;
+  snapshot?: ListSnapshot<Item>;
+}
+
 export class ZhihuTab {
   private lifecycle: TabLifecycle = { status: "new" };
   #document?: { page: Page; state: PageState };
   private current?: { owner: ZhihuPage; revision: number };
   private pending: Promise<unknown> = Promise.resolve();
+  private search?: ZhihuSearchPage;
+  private question?: QuestionPage;
+  private answer?: AnswerPage;
+  private signIn?: SignInPage;
 
   constructor(
     private readonly session: PageSession,
@@ -77,44 +87,110 @@ export class ZhihuTab {
     return done;
   }
 
-  async execute<T>(task: (tab: ZhihuTabPages) => Promise<T>, timeoutSeconds?: number): Promise<T> {
-    const lifecycle = this.lifecycle;
-    if (lifecycle.status !== "open") throw this.unavailable();
-    return this.session.withPage(lifecycle.id, (page, state) => {
-      if (this.status !== "open" || page.isClosed()) throw this.unavailable();
-      this.#document = { page, state };
-      return task(this);
-    }, timeoutSeconds);
+  checkLogin(timeout: number, deadlineMs: number) {
+    return this.execute(() => inspectLogin(new HomePage(this), timeout), deadlineMs);
+  }
+
+  openSignIn(timeout: number) {
+    return this.execute(() => (this.signIn ??= new SignInPage(this)).open(timeout));
+  }
+
+  readSignIn(withQr: boolean) {
+    return this.execute(async () => {
+      if (!this.signIn) throw this.unavailable();
+      const loggedIn = await this.signIn.isLoggedIn();
+      return { loggedIn, image: !loggedIn && withQr ? await this.signIn.captureQrCode() : undefined };
+    });
+  }
+
+  openHomeForManualCheck(timeout: number) {
+    return this.execute(() => new HomePage(this).openForManualCheck(timeout));
+  }
+
+  getQuestion(questionId: string, timeout: number, deadlineMs: number) {
+    return this.execute(async () => {
+      const question = await new QuestionPage(this, questionId).open(timeout);
+      return question.readDetail(timeout);
+    }, deadlineMs);
+  }
+
+  getAnswer(ref: GetAnswerInput, timeout: number, deadlineMs: number) {
+    return this.execute(async () => {
+      const answer = await new AnswerPage(this, ref).open(timeout);
+      return answer.readDetail(timeout);
+    }, deadlineMs);
+  }
+
+  searchQuestions(keyword: string, query: Required<PageQuery>, timeout: number, deadlineMs: number) {
+    return this.execute(async (): Promise<TabListResult<QuestionHit>> => {
+      if (!this.search) {
+        try {
+          const home = await new HomePage(this).openForSearch(timeout);
+          this.search = await home.submitSearch(keyword, timeout);
+        } catch (error) {
+          return { result: emptyPage(query, pageStop(error)) };
+        }
+      }
+      const search = this.search;
+      return this.readList(query, next => search.read(next, timeout), () => search.snapshot());
+    }, deadlineMs);
+  }
+
+  listAnswers(questionId: string, sort: AnswerSort, query: Required<PageQuery>, timeout: number, deadlineMs: number) {
+    return this.execute(async (): Promise<TabListResult<AnswerSummary>> => {
+      const question = this.question ??= new QuestionPage(this, questionId);
+      return this.readList(query, next => question.readAnswers(sort, next, timeout), () => question.answersSnapshot(sort));
+    }, deadlineMs);
+  }
+
+  listComments(ref: GetAnswerInput, sort: CommentSort, query: Required<PageQuery>, timeout: number, deadlineMs: number) {
+    return this.execute(async (): Promise<{ result: PageResult<RootComment>; snapshots: CommentSnapshots }> => {
+      const answer = this.answer ??= new AnswerPage(this, ref);
+      const read = await this.readList(query, next => answer.readComments(sort, next, timeout),
+        () => answer.commentSnapshots().comments.get(sort));
+      return { result: read.result, snapshots: answer.commentSnapshots() };
+    }, deadlineMs);
+  }
+
+  listCommentReplies(ref: GetAnswerInput, rootId: string, query: Required<PageQuery>, timeout: number, deadlineMs: number) {
+    return this.execute(async (): Promise<{ result: PageResult<CommentReply>; snapshots: CommentSnapshots }> => {
+      const answer = this.answer ??= new AnswerPage(this, ref);
+      const read = await this.readList(query, next => answer.readReplies(rootId, next, timeout),
+        () => answer.commentSnapshots().replies.get(rootId));
+      return { result: read.result, snapshots: answer.commentSnapshots() };
+    }, deadlineMs);
   }
 
   get revision(): number {
     return this.#document?.state.revision ?? 0;
   }
 
-  home(): ZhihuHomePage {
-    const owner = this.current?.owner;
-    return owner instanceof HomePage && this.isCurrent(owner) ? owner : new HomePage(this);
+  private async execute<T>(task: () => Promise<T>, deadlineMs?: number): Promise<T> {
+    const lifecycle = this.lifecycle;
+    if (lifecycle.status !== "open") throw this.unavailable();
+    if (deadlineMs !== undefined) checkDeadline(deadlineMs);
+    const timeoutSeconds = deadlineMs === undefined ? undefined : (deadlineMs - performance.now()) / 1_000;
+    return this.session.withPage(lifecycle.id, (page, state) => {
+      if (this.status !== "open" || page.isClosed()) throw this.unavailable();
+      this.#document = { page, state };
+      return task();
+    }, timeoutSeconds);
   }
 
-  signIn(): ZhihuSignInPage {
-    const owner = this.current?.owner;
-    return owner instanceof SignInPage ? owner : new SignInPage(this);
-  }
+  private async readList<Item>(
+    query: Required<PageQuery>, read: (range: Required<PageQuery>) => Promise<PageResult<Item>>,
+    snapshot: () => ListSnapshot<Item> | undefined,
+  ): Promise<TabListResult<Item>> {
+    const current = await read(query);
+    if (query.offset === 0 || current.page.stopReason !== "offset_not_loaded") {
+      return { result: current, snapshot: snapshot() };
+    }
 
-  search(from: ZhihuHomePage, keyword: string): ZhihuSearchPage {
-    return new SearchPage(this, from, keyword);
-  }
-
-  question(questionId: string): ZhihuQuestionPage {
-    return new QuestionPage(this, questionId);
-  }
-
-  answer(ref: GetAnswerInput): ZhihuAnswerPage {
-    return new AnswerPage(this, ref);
-  }
-
-  article(articleId: string): ZhihuArticlePage {
-    return new ArticlePage(this, articleId);
+    const replay = await read({ offset: 0, limit: query.offset + query.limit });
+    const loaded = snapshot();
+    if (!loaded) return { result: emptyPage(query, replay.page.stopReason) };
+    const reason = !loaded.end && loaded.items.length < query.offset + query.limit ? replay.page.stopReason : undefined;
+    return { result: sliceList(loaded.items, loaded.end, query, reason), snapshot: loaded };
   }
 
   isCurrent(owner: ZhihuPage): boolean {
@@ -185,6 +261,10 @@ export class ZhihuTab {
     this.lifecycle = { status: "closed" };
     this.current = undefined;
     this.#document = undefined;
+    this.search = undefined;
+    this.question = undefined;
+    this.answer = undefined;
+    this.signIn = undefined;
     this.onClose?.();
   }
 
@@ -192,5 +272,3 @@ export class ZhihuTab {
     return new ZhihuError("browser_unavailable", "The Zhihu tab is not open");
   }
 }
-
-export type ZhihuTabPages = Pick<ZhihuTab, "home" | "signIn" | "question" | "answer">;

@@ -1,6 +1,6 @@
 import type { CommentReply, CommentSort, RootComment } from "../entity/comment.js";
 import type { PageQuery, PageResult, PageStopReason } from "../entity/pagination.js";
-import type { CompletedComments } from "./pages/page.js";
+import type { CommentSnapshots } from "./pages/page.js";
 import { PaginatedResults, emptyPage, pageStop, readCached, readPageList } from "./utils/pagination.js";
 
 type CommentActions = {
@@ -72,26 +72,19 @@ export class CommentPanelState {
     return list.results.read(query, list.results.count >= query.offset + query.limit ? undefined : list.stop);
   }
 
-  completed(): CompletedComments | undefined {
-    if (this.view.kind === "closed" || !this.view.roots.results.end) return undefined;
-    const active = this.view.roots.results;
-    const roots = active.read({ offset: 0, limit: active.count }).items;
-    if (!roots.every(root => root.repliesComplete === true || this.replies.get(root.commentId)?.results.end)) return undefined;
-
+  snapshots(): CommentSnapshots {
+    const active = this.view.kind === "closed" ? undefined : this.view.roots.results;
+    const roots = active?.snapshot().items ?? [];
+    const finished = active?.end === true && roots.every(root =>
+      root.repliesComplete === true || this.replies.get(root.commentId)?.results.end);
+    const comments = new Map([...this.lists].map(([sort, list]) => [sort, list.results.snapshot()]));
+    const replies = new Map([...this.replies].map(([id, list]) => [id, list.results.snapshot()]));
     for (const root of roots) {
-      if (root.repliesComplete === true && !this.replies.has(root.commentId)) {
-        this.replies.set(root.commentId, new ReplyListState(root));
+      if (root.repliesComplete === true && !replies.has(root.commentId)) {
+        replies.set(root.commentId, new ReplyListState(root).results.snapshot());
       }
     }
-    const comments = new Map<CommentSort, PaginatedResults<RootComment>>();
-    const replies = new Map<string, PaginatedResults<CommentReply>>();
-    for (const [sort, list] of this.lists) {
-      if (list.results.end) comments.set(sort, list.results);
-    }
-    for (const [id, list] of this.replies) {
-      if (list.results.end) replies.set(id, list.results);
-    }
-    return { comments, replies };
+    return { comments, replies, finished };
   }
 
   private async openRoots(sort: CommentSort, actions: CommentActions): Promise<RootCommentListState> {

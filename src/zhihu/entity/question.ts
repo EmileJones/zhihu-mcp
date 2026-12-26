@@ -1,9 +1,9 @@
 import { z } from "zod";
 import { imageReferences } from "./image.js";
 import { pageQueryShape } from "./pagination.js";
+import { questionRef, zhihuId } from "./zhihu-id.js";
 
-export const zhihuId = z.string().regex(/^\d+$/);
-export const questionRef = { questionId: zhihuId.describe("知乎问题 ID，使用数字字符串") };
+export { questionRef, zhihuId } from "./zhihu-id.js";
 export const getQuestionInput = z.object(questionRef);
 export const searchQuestionsInput = z.object({
   keyword: z.string().trim().min(1).describe("要搜索的关键词"),

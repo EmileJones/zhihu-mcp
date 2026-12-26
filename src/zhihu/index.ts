@@ -14,7 +14,7 @@ export {
   commentReply, listCommentsInput, listRepliesInput, rootComment,
   type CommentReply, type ListCommentsInput, type ListRepliesInput, type RootComment,
 } from "./entity/comment.js";
-export { viewImageInput, type ImageDownload } from "./entity/image.js";
+export { answerImageReference, viewImageInput, type AnswerImageReference, type ImageDownload } from "./entity/image.js";
 export {
   checkLoginInput, loginStatusResult,
   type LoginOptions, type LoginQrCode, type LoginStatusResult, type ManualHomeCheckOptions, type QrLoginOptions,

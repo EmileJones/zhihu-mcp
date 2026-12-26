@@ -50,8 +50,8 @@ export class AnswerPage implements ZhihuAnswerPage {
     return this.comments.readReplies(rootId, query, this.commentActions(timeout));
   }
 
-  completedComments() {
-    return this.comments.completed();
+  commentSnapshots() {
+    return this.comments.snapshots();
   }
 
   private commentActions(timeout: number) {
