@@ -150,6 +150,7 @@ npm start
 | `browser.headed` | `false` | 设为 `true` 时显示服务使用的 Chromium 窗口 | `ZHIHU_HEADED`，`1` 有头，`0` 无头 |
 | `browser.profileDir` | `.zhihu-profile` | 服务、登录脚本和手动测试共用的登录快照目录，Docker 镜像内设为 `/var/lib/zhihu-mcp` | `ZHIHU_PROFILE` |
 | `login.timeoutMs` | `60000` | 登录页打开后等待登录的时长，单位为毫秒，取值为 `1` 到 `2147483647` | `ZHIHU_LOGIN_TIMEOUT_MS` |
+| `tools.getAnswer.commentLimit` | `5` | `zhihu_get_answer` 随正文返回的主评论条数上限，取值为 `1` 到 `50` | — |
 | `pageCache.maxPages` | `8` | 每个服务实例同时打开的页面上限，须为正整数 | `ZHIHU_MAX_PAGES` |
 | `pageCache.idleTtlMs` | `120000`（2 分钟） | 待续读页面空闲多久后关闭，单位为毫秒，取值为 `1` 到 `2147483647` | `ZHIHU_PAGE_IDLE_TTL_MS` |
 | `pageCache.taskTimeoutSeconds` | `60` | 浏览器任务从提交给页面池开始的总时限，单位为秒，取值为 `0.001` 到 `2147483.647` | `ZHIHU_BROWSER_TASK_TIMEOUT_SECONDS` |
@@ -171,12 +172,14 @@ npm start
 | `zhihu_search_questions` | `keyword`，可选 `offset`、`limit` | 问题标题、搜索摘要和命中的回答 ID `matchedAnswerIds` |
 | `zhihu_get_question` | `questionId` | 问题标题、提问者的补充说明和回答数 |
 | `zhihu_list_answers` | `questionId`，可选 `offset`、`limit` | 回答摘要和条目信息，`sort` 可选 `default` 或 `updated`，默认 `default` |
-| `zhihu_get_answer` | `questionId`、`answerId` | 回答正文 `contentText`、完整性状态 `contentComplete` 和图片编号与 URL 的映射 `images` |
+| `zhihu_get_answer` | `questionId`、`answerId` | 回答正文 `contentText`、完整性状态 `contentComplete`、图片 `images`、首批主评论 `comments` 和是否还有主评论 `hasMoreComments` |
 | `zhihu_list_comments` | `questionId`、`answerId`，可选 `offset`、`limit` | 主评论及随附回复 `inlineReplies`，`sort` 可选 `score` 或 `ts`，默认 `score` |
 | `zhihu_list_comment_replies` | `questionId`、`answerId`、`rootCommentId`，可选 `offset`、`limit` | 指定主评论下的回复列表，`replyToCommentId` 表示被回复的评论 |
 | `zhihu_view_image` | `url`，或 `questionId`、`answerId`、`index` | 传图片 URL，或先读取回答再按正文里的图片编号查看。返回一个 MCP 图片块 |
 | `zhihu_check_login` | 无 | 检查首页账号菜单和第一条推荐帖是否可读，返回 `status` 和 `message` |
 
 搜索命中的回答可以直接用 `zhihu_get_answer` 读取。要按问题页的默认排序选回答，先调用 `zhihu_list_answers`。读取楼中楼时，把 `zhihu_list_comments` 返回的主评论 `commentId` 作为 `rootCommentId`。
+
+`zhihu_get_answer` 按知乎默认排序返回最多 5 条主评论，随附的楼中楼回复计入各主评论的 `inlineReplies`。可在 `config.json` 中调整 `tools.getAnswer.commentLimit`。`hasMoreComments` 为 `true` 时，调用 `zhihu_list_comments`，保持默认排序并将 `offset` 设为 `comments.length` 即可续读。`false` 表示已确认没有更多主评论，`null` 表示无法确认。
 
 每条问题和回答都带有原文链接 `url`。主评论和回复的 `url` 指向它们所属的回答。

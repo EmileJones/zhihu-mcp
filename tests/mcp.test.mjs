@@ -66,6 +66,8 @@ test("MCP lists schemas, validates IDs and dispatches tools from different provi
     assert.ok(info.outputSchema.properties.detailImages);
     const answerDetail = tools.find(tool => tool.name === "zhihu_get_answer").outputSchema.properties;
     assert.ok(answerDetail.images);
+    assert.equal(answerDetail.comments.items.properties.inlineReplies.type, "array");
+    assert.ok(answerDetail.hasMoreComments);
     assert.equal(Object.hasOwn(answerDetail, "excerpt"), false);
     assert.equal(Object.hasOwn(answerDetail, "excerptImages"), false);
     assert.equal(Object.hasOwn(info.outputSchema.properties, "detailHtml"), false);
@@ -86,6 +88,72 @@ test("MCP lists schemas, validates IDs and dispatches tools from different provi
   } finally {
     await client.close();
     await server.close();
+  }
+});
+
+test("MCP returns first-page comments with the answer and supports continuation", async t => {
+  const ref = { questionId: "123", answerId: "456" };
+  const url = "https://www.zhihu.com/question/123/answer/456";
+  const rows = Array.from({ length: 8 }, (_, index) => {
+    const commentId = String(index + 1);
+    return { commentId, answerId: ref.answerId, url, rootCommentId: commentId, replyToCommentId: null,
+      contentText: `Comment ${commentId}`, contentStatus: "available", images: [],
+      childCommentCount: 0, inlineReplies: [], repliesComplete: true };
+  });
+  for (const scenario of [
+    { name: "empty", total: 0, expected: false },
+    { name: "fewer than five", total: 3, expected: false },
+    { name: "exactly five", total: 5, expected: false },
+    { name: "end verified by probing", total: 5, probe: true, expected: false },
+    { name: "more than five", total: 8, expected: true },
+    { name: "more verified by probing", total: 8, probe: true, expected: true },
+    { name: "configured limit", total: 8, limit: 2, expected: true },
+    { name: "comments restricted", total: 0, restricted: true, expected: null },
+    { name: "probe times out", total: 8, probe: true, timeout: true, expected: null },
+  ]) {
+    await t.test(scenario.name, async () => {
+      const calls = [];
+      const limit = scenario.limit ?? 5;
+      const server = createMcpServer([createZhihuTools({
+        async getAnswer(input) {
+          assert.deepEqual(input, ref);
+          return { ...ref, url, contentText: "Answer body", images: [], contentComplete: true, source: "ssr" };
+        },
+        async listComments(input) {
+          calls.push(input);
+          const { offset, limit } = input;
+          if (scenario.restricted) throw new ZhihuError("access_restricted", "HTTP 403");
+          if (scenario.timeout && offset > 0) throw new ZhihuError("request_timeout", "Timed out");
+          return {
+            items: rows.slice(offset, Math.min(offset + limit, scenario.total)),
+            page: { offset, limit, hasMore: scenario.probe && offset === 0 ? null : offset + limit < scenario.total },
+          };
+        },
+      }, scenario.limit)]);
+      const client = new Client({ name: "test", version: "1" });
+      const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+      try {
+        await server.connect(serverTransport);
+        await client.connect(clientTransport);
+        const result = await client.callTool({ name: "zhihu_get_answer", arguments: ref });
+        const preview = rows.slice(0, Math.min(limit, scenario.total));
+        assert.equal(result.structuredContent.contentText, "Answer body");
+        assert.deepEqual(result.structuredContent.comments, preview);
+        assert.equal(result.structuredContent.hasMoreComments, scenario.expected);
+        assert.deepEqual(JSON.parse(result.content[0].text), result.structuredContent);
+        const query = { ...ref, sort: "score" };
+        const expectedCalls = [{ ...query, offset: 0, limit }];
+        if (scenario.probe) expectedCalls.push({ ...query, offset: limit, limit: 1 });
+        assert.deepEqual(calls, expectedCalls);
+        if (scenario.expected === true) {
+          const next = await client.callTool({ name: "zhihu_list_comments", arguments: { ...ref, offset: preview.length } });
+          assert.deepEqual(next.structuredContent.items, rows.slice(preview.length, scenario.total));
+        }
+      } finally {
+        await client.close();
+        await server.close();
+      }
+    });
   }
 });
 

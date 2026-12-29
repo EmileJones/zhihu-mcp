@@ -20,6 +20,11 @@ export interface AppConfig {
   readonly login: {
     readonly timeoutMs: number;
   };
+  readonly tools: {
+    readonly getAnswer: {
+      readonly commentLimit: number;
+    };
+  };
   readonly pageCache: {
     readonly idleTtlMs: number;
     readonly maxPages: number;
@@ -30,6 +35,7 @@ export interface AppConfig {
 
 const defaultProfileDir = fileURLToPath(new URL("../.zhihu-profile", import.meta.url));
 const defaultConfigPath = fileURLToPath(new URL("../config.json", import.meta.url));
+export const DEFAULT_ANSWER_COMMENT_LIMIT = 5;
 
 const maxPagesSchema = z.number().int().positive();
 const cacheSizeSchema = z.number().int().positive();
@@ -51,6 +57,11 @@ const fileConfigSchema = z.strictObject({
   }).optional(),
   login: z.strictObject({
     timeoutMs: timerDurationSchema.optional(),
+  }).optional(),
+  tools: z.strictObject({
+    getAnswer: z.strictObject({
+      commentLimit: z.number().int().min(1).max(50).optional(),
+    }).optional(),
   }).optional(),
   pageCache: z.strictObject({
     maxPages: maxPagesSchema.optional(),
@@ -143,6 +154,9 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
       responseTimeoutMs: 8_000,
     }),
     login: Object.freeze({ timeoutMs: loginTimeoutMs }),
+    tools: Object.freeze({
+      getAnswer: Object.freeze({ commentLimit: file.tools?.getAnswer?.commentLimit ?? DEFAULT_ANSWER_COMMENT_LIMIT }),
+    }),
     pageCache: Object.freeze({ idleTtlMs: pageIdleTtlMs, maxPages, taskTimeoutSeconds }),
     ...(cacheMaxBytes === undefined && cacheTtlMs === undefined ? {} : {
       resultCache: Object.freeze({

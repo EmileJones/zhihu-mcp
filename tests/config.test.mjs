@@ -20,17 +20,20 @@ test("a partial configuration uses defaults and accepts environment overrides", 
       responseTimeoutMs: 8_000,
     },
     login: { timeoutMs: 60_000 },
+    tools: { getAnswer: { commentLimit: 5 } },
     pageCache: { idleTtlMs: 60_000, maxPages: 8, taskTimeoutSeconds: 60 },
   });
   assert.equal(loadConfig({ ...env, ZHIHU_PAGE_IDLE_TTL_MS: "120000" }).pageCache.idleTtlMs, 120_000);
   await writeFile(path, JSON.stringify({
     server: { transport: "stdio", host: "0.0.0.0", port: 3001 },
     login: { timeoutMs: 90_000 },
+    tools: { getAnswer: { commentLimit: 3 } },
     pageCache: { maxPages: 12, taskTimeoutSeconds: 45 },
     resultCache: { maxBytes: 4_096, ttlMs: 30_000 },
   }));
   const config = loadConfig({ ...env, ZHIHU_HTTP_PORT: "3002" });
   assert.equal(config.login.timeoutMs, 90_000);
+  assert.equal(config.tools.getAnswer.commentLimit, 3);
   assert.equal(config.pageCache.idleTtlMs, 120_000);
   assert.equal(config.pageCache.maxPages, 12);
   assert.equal(config.pageCache.taskTimeoutSeconds, 45);
@@ -68,6 +71,10 @@ test("invalid and missing explicitly selected configuration files fail with cont
   for (const timeoutMs of [0, -1, 1.5, "60000", 2_147_483_648]) {
     await writeFile(path, JSON.stringify({ login: { timeoutMs } }));
     assert.throws(() => loadConfig(env), /login\.timeoutMs/);
+  }
+  for (const commentLimit of [0, 1.5, 51, "5"]) {
+    await writeFile(path, JSON.stringify({ tools: { getAnswer: { commentLimit } } }));
+    assert.throws(() => loadConfig(env), /tools\.getAnswer\.commentLimit/);
   }
 });
 

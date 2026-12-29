@@ -727,7 +727,7 @@ test("MCP tools replay expired tabs and serve cached data after a tab closes", {
     assert.equal(result.url, `${origin}${answerPath}`);
     assert.equal(result.contentText, "Answer body\n\n[图片1：Chart] [图片2] [图片3]");
     assert.deepEqual(result.images, [{ index: 1, url: chartUrl }, { index: 2, url: null }, { index: 3, url: thirdImage }]);
-    assert.ok(!openPages().includes(answerPath));
+    assert.ok(openPages().includes(answerPath));
     const png = PNG.sync.write(new PNG({ width: 1, height: 1 }));
     const imageFetch = t.mock.method(globalThis, "fetch", async url => {
       assert.equal(url, thirdImage);
@@ -742,8 +742,10 @@ test("MCP tools replay expired tabs and serve cached data after a tab closes", {
     assert.deepEqual(await call("zhihu_get_answer", { questionId, answerId }), result);
     assert.equal(Object.hasOwn(result, "excerpt"), false);
     assert.equal(Object.hasOwn(result, "excerptImages"), false);
-    assert.equal(observed.filter(path => path === answerPath).length, 2);
+    assert.equal(observed.filter(path => path === answerPath).length, 3);
     const comments = await call("zhihu_list_comments", { questionId, answerId });
+    assert.deepEqual(result.comments, comments.items);
+    assert.equal(result.hasMoreComments, false);
     assert.equal(comments.items[0]?.commentId, rootCommentId, JSON.stringify({ comments, observed }));
     assert.equal(comments.items[0].url, `${origin}${answerPath}`);
     assert.deepEqual(comments.items[0].inlineReplies.map(reply => reply.url), [`${origin}${answerPath}`]);

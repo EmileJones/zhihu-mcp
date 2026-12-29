@@ -1,4 +1,5 @@
-import type { z } from "zod";
+import { z } from "zod";
+import { DEFAULT_ANSWER_COMMENT_LIMIT } from "../../config.js";
 import { AppError } from "../../error/index.js";
 import {
   answerDetail,
@@ -18,6 +19,8 @@ import {
   rootComment,
   searchQuestionsInput,
   viewImageInput,
+  type GetAnswerInput,
+  type RootComment,
   type ZhihuQueryClient,
 } from "../../zhihu/index.js";
 import type { McpProvider, McpTool, ToolDefinition } from "../tool.js";
@@ -32,7 +35,29 @@ function defineZhihuTool<Input extends z.ZodObject, Output extends z.ZodObject>(
   });
 }
 
-export function createZhihuTools(client: ZhihuQueryClient): McpProvider {
+const answerWithComments = answerDetail.extend({
+  comments: rootComment.array().describe("回答的首批主评论，使用知乎默认排序"),
+  hasMoreComments: z.boolean().nullable().describe("首批主评论之后是否还有主评论，null 表示未知"),
+});
+
+async function readAnswerComments(client: ZhihuQueryClient, ref: GetAnswerInput, limit: number) {
+  let comments: RootComment[] = [];
+  try {
+    const first = await client.listComments({ ...ref, sort: "score", offset: 0, limit });
+    comments = first.items;
+    if (first.page.hasMore !== null || comments.length < limit) {
+      return { comments, hasMoreComments: first.page.hasMore };
+    }
+
+    const next = await client.listComments({ ...ref, sort: "score", offset: comments.length, limit: 1 });
+    return { comments, hasMoreComments: next.items.length > 0 ? true : next.page.hasMore };
+  } catch (error) {
+    if (!(error instanceof AppError)) throw error;
+    return { comments, hasMoreComments: null };
+  }
+}
+
+export function createZhihuTools(client: ZhihuQueryClient, answerCommentLimit = DEFAULT_ANSWER_COMMENT_LIMIT): McpProvider {
   return {
     getTools: () => [
       defineZhihuTool({
@@ -65,10 +90,13 @@ export function createZhihuTools(client: ZhihuQueryClient): McpProvider {
       }),
       defineZhihuTool({
         name: "zhihu_get_answer",
-        description: "读取指定知乎回答的正文、图片地址和完整性状态。可用 zhihu_view_image 查看图片。",
+        description: "读取指定知乎回答的正文、完整性状态、图片地址和首批主评论。可用 zhihu_view_image 查看图片，或用 zhihu_list_comments 从已返回的主评论数继续读取。",
         inputSchema: getAnswerInput,
-        outputSchema: answerDetail,
-        execute: input => client.getAnswer(input),
+        outputSchema: answerWithComments,
+        execute: async input => {
+          const answer = await client.getAnswer(input);
+          return { ...answer, ...await readAnswerComments(client, input, answerCommentLimit) };
+        },
       }),
       defineZhihuTool({
         name: "zhihu_list_comments",

@@ -104,7 +104,7 @@ export async function serve(config: AppConfig, override?: AppConfig["server"]["t
     return closing;
   };
   try {
-    const tools = createZhihuTools(zhihu);
+    const tools = createZhihuTools(zhihu, config.tools.getAnswer.commentLimit);
     const { transport, host, port, apiKey } = config.server;
     if ((override ?? transport) === "stdio") await startStdio(tools, close);
     else await startHttp(tools, host, port, apiKey, close);
